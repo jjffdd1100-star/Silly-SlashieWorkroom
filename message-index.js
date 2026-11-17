@@ -1,8 +1,12 @@
-// ─── note.js ───────────────────────────────────────────────────────────────
-// /index — 메시지별 짧은 인덱스 스티커 및 모달 관리.
+// ─── message-index.js ──────────────────────────────────────────────────────
+// /index, /indexed — 메시지별 인덱스 스티커 부착·수정 모달 및 목록 관리.
+
+import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
+import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
+import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 
 import { createPanel, getPanelBody, closePanel, centerOf } from './panel-ui.js';
-import { getChat, applyWsIndexColor } from './state.js';
+import { getChat, applyWsIndexColor, loadAndScrollTo } from './state.js';
 
 function getNote(idx) {
     const chat = getChat();
@@ -179,7 +183,7 @@ function refreshNoteStickers() {
 }
 
 let _observerStarted = false;
-export function initMessageNote() {
+export function initMessageIndex() {
     if (_observerStarted) return;
     _observerStarted = true;
     applyWsIndexColor();
@@ -217,4 +221,51 @@ export function initMessageNote() {
     }
 
     schedule();
+}
+
+export function registerMessageIndexCommands() {
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'index', helpString: 'Add or edit message index. Usage: /index 5 [text]',
+        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index, then index text (optional)', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
+        callback: (_a, value) => {
+            const str = String(value ?? '').trim();
+            const m = str.match(/^(\d+)\s*(.*)$/s);
+            if (!m) return '';
+            const idx = parseInt(m[1], 10), text = m[2];
+            if (!getChat()?.[idx]) {
+                toastr.warning(`#${idx} 메시지를 찾을 수 없습니다.`, '', { timeOut: 3000 });
+                return '';
+            }
+            if (text) { setNote(idx, text); toastr.success(`#${idx} 인덱스를 저장했습니다.`, '', { timeOut: 2500 }); }
+            else openNoteModal(idx);
+            return '';
+        },
+    }));
+
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'indexed', helpString: 'List all indexed messages.',
+        callback: () => {
+            const PANEL_ID = 'ws-notelist-panel';
+            if (document.getElementById(PANEL_ID)) { closePanel(PANEL_ID); return ''; }
+            const notes = getAllNotes();
+            if (!notes.length) { toastr.info('작성된 인덱스가 없습니다.', '', { timeOut: 5000 }); return ''; }
+            const panel = createPanel(PANEL_ID), body = getPanelBody(panel);
+            const title = document.createElement('div'); title.style.cssText = 'font-weight:600;margin-bottom:10px;';
+            title.textContent = `메시지 인덱스 ${notes.length}개`;
+            body.appendChild(title);
+            const list = document.createElement('div'); list.className = 'ws-thin-scroll'; list.style.cssText = 'max-height:400px;overflow-y:auto;margin-bottom:14px;';
+            notes.forEach(({ idx, text }) => {
+                const item = document.createElement('div'); item.className = 'ws-result-item';
+                item.style.cssText = 'display:flex;align-items:center;gap:6px;';
+                const num = document.createElement('span'); num.style.cssText = 'color:var(--ws-text2);flex-shrink:0;min-width:3em;font-size:11px;'; num.textContent = `#${idx}`;
+                const txt = document.createElement('span'); txt.style.cssText = 'color:var(--ws-text);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                txt.textContent = text.slice(0, 40) + (text.length > 40 ? '…' : '');
+                item.appendChild(num); item.appendChild(txt);
+                item.addEventListener('click', () => loadAndScrollTo(idx));
+                list.appendChild(item);
+            });
+            body.appendChild(list);
+            return '';
+        },
+    }));
 }

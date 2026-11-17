@@ -1,5 +1,5 @@
-// ─── find-change.js ─────────────────────────────────────────────────────────
-// /find, /change 슬래시 커맨드와 그 검색/치환 패널.
+// ─── finds-change.js ────────────────────────────────────────────────────────
+// /finds, /change 슬래시 커맨드와 그 검색/치환 패널.
 
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
@@ -47,7 +47,7 @@ function rangeLimitRow() {
     return { el: input, getRange: () => parseRangeInputFlexible(input.value) };
 }
 
-// ─── /find ────────────────────────────────────────────────────────────────
+// ─── /finds ───────────────────────────────────────────────────────────────
 function openFindKeywordPanel(useTranslation = wsSettings.translationSearchEnabled) {
     if (!resolvePanelOpenAttempt('find')) return;
     const PANEL_ID = 'ws-find-panel';
@@ -358,7 +358,7 @@ export function runChange(keyword, caseSensitive, ignoreSpace, wholeWord = false
     render(); scrollToMark(0, allMatches[0].msgIdx, followScroll);
 }
 
-export function registerFindChangeCommands() {
+export function registerFindsChangeCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'finds', helpString: 'Search messages in chat. Usage: /finds',
         unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Search keyword (omit to type in popup)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],

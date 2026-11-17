@@ -12,19 +12,45 @@ import { copyText } from './state.js';
 
 const PANEL_ID = 'ws-naming-panel';
 
-// 한국어 성씨 (빈도가 높은 성씨를 자연스럽게 소폭 가중)
-const KR_SURNAMES = [
-    '김', '김', '이', '이', '박', '박', '최', '정', '강', '조',
-    '윤', '장', '임', '한', '오', '서', '신', '권', '황', '안',
-    '송', '류', '전', '홍', '고', '문', '양', '손', '배', '백',
-    '허', '유', '남', '심', '노', '하', '곽', '성', '차', '주',
-    '우', '구', '민', '진', '엄', '원', '채', '천', '현', '방',
-    '공', '여', '도', '연', '석', '선',
+// 한국어 단성 티어 가중치: 주요 성씨(42%) · 일반 성씨(33%) · 개성 성씨(18%) · 희귀 성씨(7%)
+const KR_SURNAME_TIERS = [
+    {
+        weight: 42,
+        items: [
+            '김', '김', '이', '이', '박', '박', '최', '정', '강', '조',
+            '윤', '장', '임', '한', '오', '서', '신',
+        ],
+    },
+    {
+        weight: 33,
+        items: [
+            '권', '황', '안', '송', '류', '전', '홍', '고', '문', '양',
+            '손', '배', '백', '허', '유', '남', '심', '노', '하', '곽',
+            '성', '차', '주', '우', '구', '민',
+        ],
+    },
+    {
+        weight: 18,
+        items: [
+            '진', '엄', '채', '원', '천', '방', '공', '현', '함', '변',
+            '염', '여', '추', '도', '소', '석', '선', '설', '마', '길',
+            '연', '위', '표', '명', '기', '반', '라', '왕', '금', '옥',
+            '육', '인', '맹', '제',
+        ],
+    },
+    {
+        weight: 7,
+        items: [
+            '모', '탁', '국', '어', '은', '편', '용', '피', '감', '빈',
+            '사', '부', '복', '목', '형', '두', '상', '음', '갈', '경',
+            '봉', '나', '지', '단', '범',
+        ],
+    },
 ];
 
 // 현대·옛날 4글자 조합용 한국 실존 복성
 const KR_DOUBLE_SURNAMES = [
-    '남궁', '남궁', '선우', '선우', '황보', '제갈', '사공', '서문', '독고',
+    '남궁', '남궁', '선우', '선우', '황보', '황보', '제갈', '사공', '서문', '독고', '동방', '어금',
 ];
 
 // ── 요즘 여자 / 요즘 남자 ───────────────────────────────────────────────────
@@ -43,16 +69,17 @@ const KR_FEMALE_NAMES = [
     '효진', '현정', '은지', '정원', '서정', '지현', '수진', '민아', '시아', '아름',
     '태은', '채아', '하경', '다솜', '솔아', '혜성', '은비', '소정', '가람', '단아',
     '로아', '은유', '주원', '채윤', '수인', '세린', '현아', '민경', '보경',
+    // 일상형·중간 지대 & 엄선 특수음절 이름 (이슬/한솔/소담 등은 조립 풀 대신 완제품으로만 등장)
+    '현명', '태경', '규원', '도경', '지완', '수경', '유경', '선영', '승희', '정윤',
+    '해원', '예지', '은주', '이슬', '한솔', '소담', '다온', '하온', '은솔', '민주',
+    '소영', '주영', '은영', '서경', '재영', '인서', '영서', '진서', '윤지', '현지',
+    '주희', '재경', '민영', '윤경', '서우', '현주', '승연', '지영', '선아', '태연',
+    '혜정', '세영', '시원', '하늘', '보라', '다빛', '은결', '한결', '가온', '봄이',
 ];
 
 const KR_MODERN_F_1 = [
-    '봄', '결', '별', '솔', '린', '율', '담', '빛', '윤', '연', '채', '안',
-    '빈', '설', '원', '해', '수', '란', '진', '현', '아', '은', '하', '이',
-];
-
-const KR_MODERN_F_3 = [
-    '빛나라', '은가람', '해오름', '푸르름', '보라미', '아라온', '온누리', '봄내음',
-    '마음결', '새벽별', '여름이', '겨울이', '가온길', '단비결',
+    '봄', '별', '솔', '린', '율', '윤', '연', '채', '안',
+    '빈', '설', '원', '해', '수', '란', '진', '현', '아', '은', '하',
 ];
 
 const KR_MALE_NAMES = [
@@ -70,61 +97,61 @@ const KR_MALE_NAMES = [
     '세훈', '수혁', '승원', '시완', '아론', '연준', '예성', '용현', '우빈', '원재',
     '유건', '윤재', '은호', '이현', '인우', '재우', '재호', '정현', '준기', '진서',
     '찬민', '태성', '하민', '한빈', '현민', '호준', '효성', '태건', '승재', '지안',
+    // 일상형·중간 지대 & 엄선 특수음절 이름
+    '현명', '태경', '기범', '정헌', '윤기', '도겸', '성욱', '승욱', '재경', '건희',
+    '준석', '민석', '찬희', '석현', '도형', '현승', '규태', '인호', '선호', '지섭',
+    '동재', '영재', '세진', '정환', '승범', '한솔', '이든', '재훈', '상훈', '민욱',
+    '준희', '태욱', '경호', '성우', '현석', '재석', '영민', '동훈', '승훈', '지완',
+    '도훈', '영진', '진성', '찬호', '원석', '민수', '성수', '시완',
 ];
 
 const KR_MODERN_M_1 = [
-    '현', '율', '결', '빈', '건', '진', '훈', '혁', '찬', '준', '원', '우',
-    '솔', '민', '담', '산', '강', '호', '성', '윤', '영', '인', '재',
+    '현', '율', '빈', '건', '진', '훈', '혁', '찬', '준', '원', '우',
+    '민', '산', '강', '호', '성', '윤', '영', '인', '재',
 ];
 
-const KR_MODERN_M_3 = [
-    '가온길', '온누리', '해오름', '푸르름', '아라온', '새벽별', '가람결', '해가람',
-    '산마루', '하늘솔', '은가람', '빛가람',
-];
-
-// ── 옛날 여자 / 옛날 남자 (60~70년대 서정적·단정한 어른 이름) ───────────────────
+// ── 옛날 여자 / 옛날 남자 (60~70년대·초기 80년대 정취의 어른 이름) ───────────────
 const KR_RETRO_F_2 = [
     '숙희', '미숙', '영희', '정희', '명희', '은희', '선희', '연희', '진희', '경희',
     '현희', '수희', '문희', '성희', '혜숙', '현숙', '정숙', '영숙', '경숙', '인숙',
     '명숙', '순희', '미영', '미경', '선미', '영미', '은미', '정미', '혜미', '수미',
-    '지영', '은영', '선영', '혜영', '수영', '주영', '화영', '미선', '은선', '혜선',
-    '지선', '유선', '경선', '영선', '명선', '은경', '혜경', '수경', '선경', '유경',
-    '문경', '인경', '재경', '애경', '수정', '은정', '혜정', '현정', '미정', '유정',
-    '효정', '서정', '윤정', '희정', '경아', '현아', '선아', '정아', '은아', '영아',
-    '수진', '현진', '혜진', '영진', '유진', '명진', '미진', '은주', '현주', '영주',
-    '선주', '명주', '혜주', '정원', '혜원', '지원', '수원', '채원', '미란', '영란',
-    '숙란', '혜란', '옥란', '경란', '수련', '혜련', '정연', '수연', '미연', '승연',
+    '은영', '선영', '혜영', '화영', '미선', '은선', '혜선',
+    '유선', '경선', '영선', '명선', '은경', '혜경', '수경', '선경', '유경',
+    '문경', '인경', '재경', '애경', '수정', '은정', '미정', '유정',
+    '효정', '희정', '경아', '선아', '정아', '은아', '영아',
+    '혜진', '영진', '명진', '미진', '은주', '현주', '영주',
+    '선주', '명주', '혜주', '미란', '영란',
+    '숙란', '혜란', '옥란', '경란', '수련', '혜련', '정연', '미연',
     '인애', '순애', '영애', '정애', '명애', '경애', '혜옥', '선옥', '정옥', '명옥',
-    '순옥', '미화', '정화', '선화', '영화', '경화', '은실', '진실', '성실', '보경',
-    '혜인', '수인', '영인', '경혜', '은혜', '순혜', '정혜', '영혜', '인혜', '세영',
-    '세희', '윤희', '송희', '춘희', '금희', '난희', '소영', '청아', '다혜', '우영',
-    '해숙', '윤숙',
+    '순옥', '미화', '정화', '선화', '영화', '경화', '은실', '진실', '성실',
+    '영인', '경혜', '은혜', '순혜', '정혜', '영혜', '인혜',
+    '윤희', '송희', '난희', '해숙', '윤숙', '승희', '명혜', '정인', '연숙', '소희', '정란',
 ];
 
 const KR_RETRO_F_1 = [
-    '란', '숙', '희', '영', '선', '혜', '진', '정', '옥', '화', '애', '설', '순', '연', '윤', '주', '미',
+    '란', '숙', '희', '영', '선', '옥', '화', '애', '순', '미', '연', '혜',
 ];
 
 const KR_RETRO_M_2 = [
     '현규', '성규', '민규', '인규', '태규', '진규', '동규', '재규', '상규', '영규',
     '철수', '영수', '성수', '경수', '진수', '명수', '정수', '현수', '기수', '병수',
-    '영호', '성호', '정호', '경호', '진호', '인호', '명호', '철호', '상호', '준호',
-    '동호', '원호', '재호', '석호', '태호', '영훈', '성훈', '정훈', '상훈', '재훈',
-    '지훈', '경훈', '병훈', '기훈', '동훈', '현우', '성우', '정우', '상우', '영우',
-    '진우', '동우', '재우', '병우', '승우', '영진', '성진', '현진', '우진', '동진',
-    '상진', '명진', '원진', '형진', '석진', '영석', '현석', '인석', '우석', '민석',
-    '준석', '경석', '재석', '태석', '기석', '영준', '성준', '현준', '형준', '동준',
+    '영호', '성호', '정호', '경호', '진호', '인호', '명호', '철호', '상호',
+    '동호', '원호', '재호', '석호', '태호', '영훈', '성훈', '정훈', '상훈',
+    '경훈', '병훈', '기훈', '동훈', '성우', '정우', '상우', '영우',
+    '동우', '재우', '병우', '영진', '성진', '동진',
+    '상진', '명진', '원진', '형진', '영석', '현석', '인석', '우석', '민석',
+    '준석', '경석', '재석', '태석', '기석', '영준', '성준', '형준', '동준',
     '상준', '명준', '원준', '영식', '경식', '정식', '현식', '상식', '인식', '원식',
-    '성환', '영환', '정환', '명환', '재환', '경환', '지환', '승환', '영철', '성철',
+    '성환', '영환', '정환', '명환', '재환', '경환', '영철', '성철',
     '현철', '명철', '원철', '기철', '재철', '병철', '상철', '인성', '진성', '우성',
-    '민성', '기성', '해성', '태성', '윤성', '종현', '종호', '종훈', '종수', '종민',
+    '기성', '종현', '종호', '종훈', '종수', '종민',
     '종원', '종석', '종우', '종진', '창훈', '창호', '창수', '창민', '창현', '문수',
-    '문호', '문석', '세훈', '세영', '윤호', '윤석', '선규', '도영', '기영', '신우',
-    '덕우', '홍석', '범수',
+    '문호', '문석', '도영', '기영', '덕우', '홍석', '범수', '영재', '상현', '윤석',
+    '승호', '승환',
 ];
 
 const KR_RETRO_M_1 = [
-    '규', '호', '석', '진', '영', '철', '수', '우', '성', '훈', '원', '준', '환', '현', '강', '민', '식',
+    '규', '호', '석', '진', '영', '철', '수', '우', '성', '훈', '원', '환', '현', '민', '식', '태',
 ];
 
 // ── 시대물 여자 / 시대물 남자 (사극·동양풍·무협·선협 장르 불문) ───────────────────
@@ -181,6 +208,12 @@ const EN_FEMALE_NAMES = [
     'Ingrid', 'Jasmine', 'Kira', 'Laura', 'Melissa', 'Nina', 'Octavia', 'Paulina',
     'Rebecca', 'Simone', 'Theresa', 'Veronica', 'Whitney', 'Yvette', 'Zara', 'Rose',
     'Louise', 'Margaret', 'Marianne', 'Miriam', 'Priscilla', 'Ruth', 'Vera',
+    'Astrid', 'Blair', 'Blythe', 'Cora', 'Corinne', 'Dahlia', 'Darcy', 'Edith',
+    'Elise', 'Esme', 'Faye', 'Fern', 'Greer', 'Imogen', 'Jade', 'June',
+    'Laurel', 'Lenora', 'Linnea', 'Lorna', 'Mabel', 'Maren', 'Marlowe', 'Maude',
+    'Maxine', 'Moira', 'Odette', 'Opal', 'Pearl', 'Petra', 'Rhea', 'Romilly',
+    'Sadie', 'Selene', 'Sloane', 'Sybil', 'Sylvie', 'Talia', 'Tamsin', 'Thea',
+    'Willa', 'Wren', 'Yara', 'Zelda',
 ];
 
 const EN_MALE_NAMES = [
@@ -202,6 +235,17 @@ const EN_MALE_NAMES = [
     'Patrick', 'Paul', 'Peter', 'Quentin', 'Raymond', 'Reuben', 'Richard', 'Robert',
     'Roman', 'Ronan', 'Russell', 'Ryan', 'Seth', 'Silas', 'Spencer', 'Stephen',
     'Sterling', 'Tobias', 'Travis', 'Trevor', 'Valentin', 'Walter', 'Warren', 'William',
+    'Alden', 'Alec', 'Ambrose', 'Ansel', 'Archer', 'Asher', 'Atlas', 'Barnaby',
+    'Beau', 'Blaine', 'Bram', 'Byron', 'Caius', 'Callan', 'Caspar', 'Cassian',
+    'Cecil', 'Cedric', 'Clark', 'Clive', 'Clyde', 'Corbin', 'Cormac', 'Cyrus',
+    'Damon', 'Dante', 'Darius', 'Dashiell', 'Duncan', 'Ellis', 'Emil', 'Evander',
+    'Flynn', 'Forrest', 'Fraser', 'Gareth', 'Giles', 'Griffin', 'Heath', 'Hugh',
+    'Idris', 'Ivor', 'Jerome', 'Jesse', 'Julius', 'Kane', 'Kendrick', 'Lance',
+    'Leander', 'Leland', 'Lincoln', 'Linus', 'Lorcan', 'Magnus', 'Marcel', 'Milo',
+    'Montague', 'Niall', 'Noel', 'Orson', 'Otis', 'Percy', 'Pierce', 'Preston',
+    'Quincy', 'Reid', 'Remy', 'Rhys', 'Roderick', 'Roland', 'Rupert', 'Samson',
+    'Sawyer', 'Soren', 'Stellan', 'Sylvester', 'Thaddeus', 'Vance', 'Vaughn', 'Vernon',
+    'Wade', 'Winston', 'Zane',
 ];
 
 const EN_SURNAMES = [
@@ -253,57 +297,105 @@ const EN_SURNAMES = [
     'Wyatt', 'Yates', 'Young', 'Zimmerman',
 ];
 
+const EN_SURNAME_ROOTS = [
+    'Ash', 'Black', 'Bright', 'Broad', 'Brook', 'Clear', 'Cold', 'Fair', 'Fox', 'Gold',
+    'Green', 'Hart', 'Hawk', 'High', 'Hollow', 'Iron', 'Kings', 'Lake', 'Long', 'North',
+    'Oak', 'Ravens', 'Red', 'River', 'Rose', 'Silver', 'South', 'Stone', 'Storm', 'Summer',
+    'Thorn', 'West', 'White', 'Wild', 'Wind', 'Winter', 'Wood',
+];
+
+const EN_SURNAME_SUFFIXES = [
+    'bourne', 'brook', 'cliff', 'croft', 'dale', 'field', 'ford', 'gate', 'grave', 'hall',
+    'ham', 'haven', 'hill', 'hurst', 'land', 'ley', 'man', 'mere', 'mont', 'more',
+    'ridge', 'shaw', 'shire', 'stone', 'thorpe', 'ton', 'vale', 'wall', 'ward', 'well',
+    'wick', 'wood', 'worth',
+];
+
 const KR_POOLS = {
     modern_f: {
-        surnames1: KR_SURNAMES,
         surnames2: KR_DOUBLE_SURNAMES,
         given1: [...new Set(KR_MODERN_F_1)],
         given2: [...new Set(KR_FEMALE_NAMES)],
-        given3: [...new Set(KR_MODERN_F_3)],
+        syllableGroups: [
+            {
+                weight: 55,
+                first: ['서', '하', '지', '민', '수', '윤', '채', '예', '다', '소', '유', '시', '나', '가', '아', '연', '은', '주', '세', '혜', '보', '해', '희', '태'],
+                second: ['연', '윤', '아', '은', '율', '진', '원', '안', '린', '서', '빈', '영', '희', '민', '인', '현', '림', '나', '주', '지', '혜', '정', '유', '하', '경'],
+            },
+            {
+                weight: 45,
+                first: ['현', '태', '선', '정', '승', '규', '지', '서', '하', '세', '유', '수', '민', '윤', '은', '보', '채', '시', '영', '인', '원', '해', '소', '다', '경', '주', '혜'],
+                second: ['명', '경', '원', '현', '율', '진', '서', '윤', '영', '정', '민', '인', '하', '희', '아', '지', '주', '수', '선', '은', '연', '완', '혜'],
+            },
+        ],
     },
     modern_m: {
-        surnames1: KR_SURNAMES,
         surnames2: KR_DOUBLE_SURNAMES,
         given1: [...new Set(KR_MODERN_M_1)],
         given2: [...new Set(KR_MALE_NAMES)],
-        given3: [...new Set(KR_MODERN_M_3)],
+        syllableGroups: [
+            {
+                weight: 50,
+                first: ['도', '민', '서', '주', '시', '하', '지', '건', '현', '우', '선', '유', '정', '승', '준', '태', '은', '재', '수', '해', '단', '찬', '한', '세'],
+                second: ['우', '준', '현', '윤', '원', '호', '훈', '진', '민', '서', '찬', '율', '안', '성', '건', '하', '빈', '혁', '완', '재'],
+            },
+            {
+                weight: 50,
+                first: ['현', '태', '기', '성', '규', '재', '승', '정', '윤', '동', '상', '경', '강', '원', '석', '영', '호', '찬', '형', '준', '진', '우', '인', '선', '도', '명', '범', '종'],
+                second: ['명', '경', '헌', '기', '범', '겸', '재', '원', '현', '성', '석', '혁', '훈', '호', '준', '진', '우', '민', '규', '환', '완', '건', '율', '찬', '운', '영', '욱', '태', '승'],
+            },
+        ],
     },
     retro_f: {
-        surnames1: KR_SURNAMES,
         surnames2: KR_DOUBLE_SURNAMES,
         given1: [...new Set(KR_RETRO_F_1)],
         given2: [...new Set(KR_RETRO_F_2)],
-        given3: [],
+        syllableGroups: [
+            {
+                weight: 100,
+                first: ['숙', '미', '영', '정', '명', '은', '선', '연', '진', '경', '현', '수', '문', '성', '혜', '인', '순', '화', '애', '효', '희', '옥', '송', '난', '윤', '해', '승'],
+                second: ['희', '숙', '영', '경', '미', '선', '정', '진', '주', '원', '란', '련', '연', '애', '옥', '화', '실', '혜', '순'],
+            },
+        ],
     },
     retro_m: {
-        surnames1: KR_SURNAMES,
         surnames2: KR_DOUBLE_SURNAMES,
         given1: [...new Set(KR_RETRO_M_1)],
         given2: [...new Set(KR_RETRO_M_2)],
-        given3: [],
+        syllableGroups: [
+            {
+                weight: 100,
+                first: ['현', '성', '인', '태', '진', '동', '재', '상', '영', '철', '경', '명', '정', '기', '병', '원', '석', '승', '우', '형', '종', '창', '문', '선', '도', '윤', '홍', '범'],
+                second: ['규', '수', '호', '훈', '우', '진', '석', '식', '환', '철', '성', '현', '원', '기', '영', '민', '준', '재'],
+            },
+        ],
     },
     period_f: {
         givenOnly: true,
-        surnames1: [],
         surnames2: [],
         given1: [...new Set(KR_PERIOD_F_1)],
         given2: [...new Set(KR_PERIOD_F_2)],
-        given3: [],
+        syllableGroups: [
+            {
+                weight: 100,
+                first: ['연', '설', '월', '청', '백', '은', '비', '소', '채', '유', '옥', '화', '매', '난', '명', '추', '단', '서', '수', '홍', '자', '운', '가', '혜', '아', '영', '선', '춘', '해', '세', '효', '지', '사', '금', '진', '현', '정', '인', '덕', '경', '숙', '오', '하', '초', '예', '향'],
+                second: ['화', '영', '아', '설', '하', '연', '련', '향', '희', '월', '운', '란', '울', '옥', '윤', '서', '원', '혜', '비', '빈', '담', '선', '수', '진', '린', '매', '주', '심', '홍', '류'],
+            },
+        ],
     },
     period_m: {
         givenOnly: true,
-        surnames1: [],
         surnames2: [],
         given1: [...new Set(KR_PERIOD_M_1)],
         given2: [...new Set(KR_PERIOD_M_2)],
-        given3: [],
+        syllableGroups: [
+            {
+                weight: 100,
+                first: ['무', '청', '진', '현', '백', '창', '유', '도', '수', '명', '승', '준', '성', '태', '재', '서', '지', '연', '강', '운', '묵', '검', '비', '천', '적', '한', '윤', '해', '휘', '담', '세', '원', '철', '의', '경', '인', '정', '상', '덕', '기', '영', '찬', '율', '헌', '우', '은', '석', '설', '호', '시', '동', '규', '하', '주'],
+                second: ['영', '운', '혁', '호', '현', '훈', '헌', '진', '명', '연', '묵', '우', '류', '휘', '극', '결', '원', '윤', '성', '풍', '덕', '준', '강', '석', '울', '광', '경', '산', '림', '천', '랑', '혼'],
+            },
+        ],
     },
-};
-
-const POOLS = {
-    enFemale: [...new Set(EN_FEMALE_NAMES)],
-    enMale: [...new Set(EN_MALE_NAMES)],
-    enSurname: [...new Set(EN_SURNAMES)],
 };
 
 // 영어 본명 ↔ 애칭 양방향 사전: [본명, 성별('f'|'m'), 애칭 배열]
@@ -355,6 +447,7 @@ const EN_NICKNAME_ENTRIES = [
     ['Delilah', 'f', ['Lilah', 'Del', 'Della']],
     ['Diana', 'f', ['Di']],
     ['Dorothy', 'f', ['Dot', 'Dotty', 'Dolly', 'Dora']],
+    ['Edith', 'f', ['Edie']],
     ['Elaine', 'f', ['Elle', 'Ellie', 'Lainey']],
     ['Eleanor', 'f', ['Ellie', 'Elle', 'Ella', 'Nora', 'Nell', 'Nellie', 'Lenore']],
     ['Elisabeth', 'f', ['Liz', 'Lizzie', 'Beth', 'Eliza', 'Elle', 'Lisa']],
@@ -384,6 +477,7 @@ const EN_NICKNAME_ENTRIES = [
     ['Helena', 'f', ['Helen', 'Lena', 'Elena', 'Nell']],
     ['Henrietta', 'f', ['Hettie', 'Etta', 'Henny']],
     ['Honora', 'f', ['Nora', 'Honor']],
+    ['Imogen', 'f', ['Immy', 'Gen']],
     ['Ingrid', 'f', ['Inga']],
     ['Isabel', 'f', ['Izzy', 'Isa', 'Belle']],
     ['Isabella', 'f', ['Izzy', 'Bella', 'Belle', 'Isa', 'Elle']],
@@ -414,6 +508,7 @@ const EN_NICKNAME_ENTRIES = [
     ['Margaret', 'f', ['Maggie', 'Meg', 'Peggy', 'Peg', 'Marge', 'Daisy', 'Greta', 'Rita']],
     ['Marianne', 'f', ['Mari', 'Anne', 'Annie']],
     ['Matilda', 'f', ['Tilly', 'Tilda', 'Mattie', 'Matti']],
+    ['Maxine', 'f', ['Max']],
     ['Melanie', 'f', ['Mel']],
     ['Melissa', 'f', ['Mel', 'Missy', 'Lissa']],
     ['Meredith', 'f', ['Meri', 'Merry']],
@@ -483,11 +578,16 @@ const EN_NICKNAME_ENTRIES = [
     ['Callum', 'm', ['Cal']],
     ['Calvin', 'm', ['Cal']],
     ['Cameron', 'm', ['Cam', 'Ron']],
+    ['Cassian', 'm', ['Cass', 'Ian']],
+    ['Cedric', 'm', ['Ced', 'Rick']],
     ['Charles', 'm', ['Charlie', 'Chuck', 'Chaz']],
     ['Christian', 'm', ['Chris', 'Kit']],
     ['Christopher', 'm', ['Chris', 'Topher', 'Kit']],
     ['Conrad', 'm', ['Con', 'Rad']],
+    ['Cyrus', 'm', ['Cy']],
+    ['Damon', 'm', ['Dame']],
     ['Daniel', 'm', ['Dan', 'Danny']],
+    ['Dashiell', 'm', ['Dash']],
     ['David', 'm', ['Dave', 'Davey', 'Davy']],
     ['Desmond', 'm', ['Des']],
     ['Dominic', 'm', ['Dom', 'Nic']],
@@ -502,6 +602,7 @@ const EN_NICKNAME_ENTRIES = [
     ['Elliott', 'm', ['Eli']],
     ['Ernest', 'm', ['Ernie']],
     ['Eugene', 'm', ['Gene']],
+    ['Evander', 'm', ['Evan', 'Van', 'Ander']],
     ['Francis', 'm', ['Frank', 'Frankie', 'Fran']],
     ['Franklin', 'm', ['Frank', 'Frankie']],
     ['Frederick', 'm', ['Fred', 'Freddy', 'Freddie', 'Fritz']],
@@ -533,9 +634,11 @@ const EN_NICKNAME_ENTRIES = [
     ['Leonard', 'm', ['Leo', 'Len', 'Lenny']],
     ['Leonardo', 'm', ['Leo', 'Nardo']],
     ['Leopold', 'm', ['Leo', 'Poldi']],
+    ['Lincoln', 'm', ['Linc']],
     ['Louis', 'm', ['Lou', 'Louie']],
     ['Lucas', 'm', ['Luke', 'Lou']],
     ['Lucian', 'm', ['Luke', 'Luc', 'Lucius']],
+    ['Magnus', 'm', ['Mag', 'Gus']],
     ['Malcolm', 'm', ['Mal', 'Mac']],
     ['Marcus', 'm', ['Marc', 'Mark']],
     ['Martin', 'm', ['Marty']],
@@ -544,11 +647,13 @@ const EN_NICKNAME_ENTRIES = [
     ['Maximus', 'm', ['Max']],
     ['Maxwell', 'm', ['Max']],
     ['Michael', 'm', ['Mike', 'Mikey', 'Mick', 'Mickey']],
+    ['Montague', 'm', ['Monty']],
     ['Nathan', 'm', ['Nate', 'Nat']],
     ['Nathaniel', 'm', ['Nate', 'Nat', 'Nathan', 'Than']],
     ['Nicholas', 'm', ['Nick', 'Nicky', 'Nico']],
     ['Oliver', 'm', ['Ollie', 'Olly']],
     ['Patrick', 'm', ['Pat', 'Paddy', 'Rick']],
+    ['Percival', 'm', ['Percy']],
     ['Peter', 'm', ['Pete']],
     ['Philip', 'm', ['Phil', 'Pip']],
     ['Quentin', 'm', ['Quin', 'Q']],
@@ -557,8 +662,12 @@ const EN_NICKNAME_ENTRIES = [
     ['Reuben', 'm', ['Rube', 'Ben']],
     ['Richard', 'm', ['Rich', 'Richie', 'Rick', 'Ricky', 'Dick']],
     ['Robert', 'm', ['Rob', 'Robbie', 'Bob', 'Bobby', 'Bert']],
+    ['Roderick', 'm', ['Rod', 'Roddy', 'Rick']],
+    ['Roland', 'm', ['Roly', 'Rollie']],
     ['Ronald', 'm', ['Ron', 'Ronnie']],
+    ['Rupert', 'm', ['Rupe']],
     ['Russell', 'm', ['Russ']],
+    ['Samson', 'm', ['Sam', 'Sammy']],
     ['Samuel', 'm', ['Sam', 'Sammy']],
     ['Sebastian', 'm', ['Seb', 'Sebby', 'Bash', 'Bastian']],
     ['Simon', 'm', ['Si']],
@@ -566,7 +675,9 @@ const EN_NICKNAME_ENTRIES = [
     ['Stephen', 'm', ['Steve', 'Stevie']],
     ['Steven', 'm', ['Steve', 'Stevie']],
     ['Stewart', 'm', ['Stew']],
+    ['Sylvester', 'm', ['Sly', 'Syl']],
     ['Terence', 'm', ['Terry']],
+    ['Thaddeus', 'm', ['Thad', 'Tad']],
     ['Theodore', 'm', ['Theo', 'Ted', 'Teddy']],
     ['Thomas', 'm', ['Tom', 'Tommy']],
     ['Timothy', 'm', ['Tim', 'Timmy']],
@@ -580,9 +691,22 @@ const EN_NICKNAME_ENTRIES = [
     ['Walter', 'm', ['Walt', 'Wally']],
     ['Wesley', 'm', ['Wes']],
     ['William', 'm', ['Will', 'Willy', 'Bill', 'Billy', 'Liam']],
+    ['Winston', 'm', ['Win', 'Winnie']],
     ['Xavier', 'm', ['Xav', 'Zave']],
     ['Zachary', 'm', ['Zach', 'Zack']],
 ];
+
+const POOLS = {
+    enFemale: [...new Set([
+        ...EN_FEMALE_NAMES,
+        ...EN_NICKNAME_ENTRIES.filter(([, sex]) => sex === 'f').map(([name]) => name),
+    ])],
+    enMale: [...new Set([
+        ...EN_MALE_NAMES,
+        ...EN_NICKNAME_ENTRIES.filter(([, sex]) => sex === 'm').map(([name]) => name),
+    ])],
+    enSurname: [...new Set(EN_SURNAMES)],
+};
 
 const EN_NICK_BY_FULL = new Map();
 const EN_FULL_BY_NICK = new Map();
@@ -686,6 +810,57 @@ let _namingState = {
     history: [],     // 최근 생성된 이름 히스토리 (최대 4줄 표시분 보관)
 };
 
+function decomposeHangul(ch) {
+    if (!ch) return null;
+    const code = ch.charCodeAt(0) - 0xAC00;
+    if (code < 0 || code > 11171) return null;
+    return {
+        cho: Math.floor(code / 588),
+        jung: Math.floor((code % 588) / 28),
+        jong: code % 28,
+    };
+}
+
+function isSonorantJong(jong) {
+    return jong === 0 || jong === 4 || jong === 8 || jong === 16 || jong === 21;
+}
+
+// 음절 조합 이름의 음운 조화 판정 (뭉개짐·거친 받침 충돌·초성 반복 방지)
+function isHarmoniousGivenPair(c1, c2) {
+    if (!c1 || !c2 || c1 === c2) return false;
+    const s1 = decomposeHangul(c1);
+    const s2 = decomposeHangul(c2);
+    if (!s1 || !s2) return false;
+    if (s1.cho !== 11 && s1.cho === s2.cho) return false;
+    if (s2.cho === 11) {
+        if (s1.jong > 0 && s1.jong === s2.jong) return false;
+        if (s1.jong === 0 && (s1.jung === s2.jung || (s1.jung === 17 && s2.jung === 13) || (s1.jung === 12 && s2.jung === 8))) return false;
+    }
+    if (!isSonorantJong(s1.jong) && !isSonorantJong(s2.jong)) return false;
+    if (s1.jong === 1 && (s2.cho === 0 || s2.cho === 15)) return false;
+    if ((s1.jong === 4 && s2.cho === 5) || (s1.jong === 8 && s2.cho === 2)) return false;
+    return true;
+}
+
+// 성씨와 이름 첫 음절 간 발음 충돌 방지
+function isHarmoniousSurnameAndGiven(surname, given) {
+    if (!surname || !given) return false;
+    const sChar = surname[surname.length - 1];
+    const g1 = given[0];
+    const g2 = given[1];
+    if (sChar === g1 || surname === given) return false;
+    const ss = decomposeHangul(sChar);
+    const sg1 = decomposeHangul(g1);
+    if (!ss || !sg1) return true;
+    const sg2 = g2 ? decomposeHangul(g2) : null;
+    if (ss.cho !== 11 && ss.cho === sg1.cho && ss.jung === sg1.jung) return false;
+    if (ss.cho !== 11 && ss.cho === sg1.cho && ss.jong > 0 && ss.jong === sg1.jong) return false;
+    if (!sg2 && ss.jung === sg1.jung && ss.jong > 0 && ss.jong === sg1.jong) return false;
+    if (sg2 && ss.cho !== 11 && ss.cho === sg1.cho && ss.cho === sg2.cho) return false;
+    if ((ss.jong === 4 && sg1.cho === 5) || (ss.jong === 8 && sg1.cho === 2)) return false;
+    return true;
+}
+
 function randomInt(max) {
     if (max <= 1) return 0;
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -701,6 +876,37 @@ function randomInt(max) {
     return Math.floor(Math.random() * max);
 }
 
+function pickWeightedEntry(groups) {
+    const total = groups.reduce((sum, g) => sum + g.weight, 0);
+    let r = randomInt(total);
+    for (const g of groups) {
+        if (r < g.weight) return g;
+        r -= g.weight;
+    }
+    return groups[0];
+}
+
+function pickKoreanSurname() {
+    const tier = pickWeightedEntry(KR_SURNAME_TIERS);
+    return tier.items[randomInt(tier.items.length)];
+}
+
+function rollKoreanTwoSyllableGiven(pool) {
+    // 40% 검증된 완제품 풀 + 60% 음절 조립 + 음운 필터 하이브리드
+    if (!pool.syllableGroups?.length || randomInt(100) < 40) {
+        return pool.given2[randomInt(pool.given2.length)];
+    }
+    for (let attempt = 0; attempt < 24; attempt++) {
+        const g = pickWeightedEntry(pool.syllableGroups);
+        const c1 = g.first[randomInt(g.first.length)];
+        const c2 = g.second[randomInt(g.second.length)];
+        const cand = c1 + c2;
+        if (!isHarmoniousGivenPair(c1, c2)) continue;
+        return cand;
+    }
+    return pool.given2[randomInt(pool.given2.length)];
+}
+
 function pickFromPool(pool, excludeSet) {
     if (!pool.length) return '';
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -710,11 +916,39 @@ function pickFromPool(pool, excludeSet) {
     return pool[randomInt(pool.length)];
 }
 
-// 한국어 풀네임 길이 가중치: 3글자 94% / 2글자(외자 이름) 3% / 4글자(복성·3글자 이름) 3%
+function isNaturalEnglishCompound(root, suffix) {
+    const rl = root.toLowerCase();
+    if (rl === suffix || rl.includes(suffix) || suffix.includes(rl)) return false;
+    if (rl[rl.length - 1] === suffix[0]) return false;
+    if ((rl.endsWith('sh') || rl.endsWith('th')) && (suffix.startsWith('sh') || suffix.startsWith('th'))) return false;
+    if (rl.endsWith('s') && (suffix.startsWith('sh') || suffix.startsWith('st') || suffix.startsWith('sw'))) return false;
+    return true;
+}
+
+function rollEnglishSurname(excludeSet) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+        let cand;
+        if (randomInt(100) < 30) {
+            for (let tries = 0; tries < 16; tries++) {
+                const root = EN_SURNAME_ROOTS[randomInt(EN_SURNAME_ROOTS.length)];
+                const suffix = EN_SURNAME_SUFFIXES[randomInt(EN_SURNAME_SUFFIXES.length)];
+                if (isNaturalEnglishCompound(root, suffix)) {
+                    cand = root + suffix;
+                    break;
+                }
+            }
+        }
+        if (!cand) cand = POOLS.enSurname[randomInt(POOLS.enSurname.length)];
+        if (!excludeSet || !excludeSet.has(cand)) return cand;
+    }
+    return pickFromPool(POOLS.enSurname, excludeSet);
+}
+
+// 한국어 풀네임 길이 가중치: 3글자 95% / 2글자(외자 이름) 3% / 4글자(복성+2음절 이름) 2%
 function rollKrFullNameLength() {
     const r = randomInt(100);
-    if (r < 94) return 3;
-    if (r < 97) return 2;
+    if (r < 95) return 3;
+    if (r < 98) return 2;
     return 4;
 }
 
@@ -723,35 +957,29 @@ function buildKoreanCandidate(pool) {
         if (pool.given1.length && randomInt(100) < 5) {
             return pool.given1[randomInt(pool.given1.length)];
         }
-        return pool.given2[randomInt(pool.given2.length)];
+        return rollKoreanTwoSyllableGiven(pool);
     }
     const targetLen = rollKrFullNameLength();
     if (targetLen === 2 && pool.given1.length) {
-        for (let i = 0; i < 6; i++) {
-            const surname = pool.surnames1[randomInt(pool.surnames1.length)];
+        for (let i = 0; i < 12; i++) {
+            const surname = pickKoreanSurname();
             const given = pool.given1[randomInt(pool.given1.length)];
-            if (surname !== given) return `${surname}${given}`;
+            if (isHarmoniousSurnameAndGiven(surname, given)) return `${surname}${given}`;
         }
     }
-    if (targetLen === 4) {
-        if (pool.given3.length && randomInt(100) < 30) {
-            for (let i = 0; i < 6; i++) {
-                const surname = pool.surnames1[randomInt(pool.surnames1.length)];
-                const given = pool.given3[randomInt(pool.given3.length)];
-                if (given[0] !== surname) return `${surname}${given}`;
-            }
-        }
-        if (pool.surnames2.length && pool.given2.length) {
-            for (let i = 0; i < 6; i++) {
-                const surname = pool.surnames2[randomInt(pool.surnames2.length)];
-                const given = pool.given2[randomInt(pool.given2.length)];
-                if (surname !== given) return `${surname}${given}`;
-            }
+    if (targetLen === 4 && pool.surnames2.length && pool.given2.length) {
+        for (let i = 0; i < 12; i++) {
+            const surname = pool.surnames2[randomInt(pool.surnames2.length)];
+            const given = rollKoreanTwoSyllableGiven(pool);
+            if (isHarmoniousSurnameAndGiven(surname, given)) return `${surname}${given}`;
         }
     }
-    const surname = pool.surnames1[randomInt(pool.surnames1.length)];
-    const given = pool.given2[randomInt(pool.given2.length)];
-    return `${surname}${given}`;
+    for (let i = 0; i < 12; i++) {
+        const surname = pickKoreanSurname();
+        const given = rollKoreanTwoSyllableGiven(pool);
+        if (isHarmoniousSurnameAndGiven(surname, given)) return `${surname}${given}`;
+    }
+    return `${pickKoreanSurname()}${pool.given2[randomInt(pool.given2.length)]}`;
 }
 
 /**
@@ -771,7 +999,7 @@ function generateName(lang = _namingState.lang, subMode = _namingState.subMode, 
         }
         return buildKoreanCandidate(pool);
     }
-    if (subMode === 'surname') return pickFromPool(POOLS.enSurname, exclude);
+    if (subMode === 'surname') return rollEnglishSurname(exclude);
     if (subMode === 'male') return pickFromPool(POOLS.enMale, exclude);
     return pickFromPool(POOLS.enFemale, exclude);
 }
@@ -1153,8 +1381,8 @@ function openNamingPanel(forceOpen = false) {
             b.addEventListener('click', () => {
                 const prevMode = _namingState.subMode;
                 const isAlreadyNick = prevMode === 'nickname' && mode.key === 'nickname';
-                // 영어 여자·남자 탭에서 애칭 탭으로 이동 시 현재 패널 이름을 검색어로 자동 전달 (Family Name 제외)
-                if (mode.key === 'nickname' && !isAlreadyNick && (prevMode === 'female' || prevMode === 'male') && _namingState.currentName) {
+                // 영어 여자·남자 탭에서 애칭 탭으로 이동 시 현재 영문 이름을 검색어로 자동 전달 (Family Name·한글 히스토리 제외)
+                if (mode.key === 'nickname' && !isAlreadyNick && (prevMode === 'female' || prevMode === 'male') && /^[a-zA-Z\s'-]+$/.test(_namingState.currentName)) {
                     _namingState.nicknameQuery = _namingState.currentName;
                 }
                 _namingState.subMode = mode.key;
@@ -1208,7 +1436,7 @@ function openNamingPanel(forceOpen = false) {
 export function registerNamingCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'naming',
-        helpString: 'Open offline random name generator (Korean / English). Usage: /naming [kr|en]',
+        helpString: 'Open offline random name generator & English nickname lookup. Usage: /naming [kr|en]',
         unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Language (kr or en, optional)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
         callback: (_a, value) => {
             const arg = String(value ?? '').trim().toLowerCase();

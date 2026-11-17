@@ -4,7 +4,7 @@
 //   /message-move 로직(DOM 클릭 방식)을 참고했습니다. (※ /move는 현재 배열+DOM 직접 패치
 //   방식으로 완전히 새로 구현되어 있어 이 DOM 클릭 방식을 더 이상 사용하지 않습니다)
 //   https://github.com/LenAnderson/SillyTavern-LALib
-// - /find, /change, 빠른수정(드래그 필) 기능에 쓰인 텍스트 선택 하이라이팅은
+// - /finds, /change, 빠른수정(드래그 필) 기능에 쓰인 텍스트 선택 하이라이팅은
 //   bookmark(@ring***) 확장 프로그램에서 영감을 받았습니다.
 //
 // Credits
@@ -13,19 +13,25 @@
 //   has since been fully reimplemented using direct array+DOM patching and no longer uses
 //   this DOM-click technique.)
 //   https://github.com/LenAnderson/SillyTavern-LALib
-// - The text-selection highlighting used in /find, /change, and the quick-replace
+// - The text-selection highlighting used in /finds, /change, and the quick-replace
 //   (drag pill) feature was inspired by the bookmark extension (@ring***).
 // ─────────────────────────────────────────────────────────────────────────
 import { applyWsHlColor, applyWsHlCurColor, initMoveSnapshotClearing } from './state.js';
-import { registerBasicCommands, initHideAlarmWatcher } from './commands-basic.js';
-import { registerFindChangeCommands } from './find-change.js';
-import { initDragFeatures } from './drag-features.js';
+import { registerBasicCommands } from './commands-basic.js';
+import { registerFindsChangeCommands } from './finds-change.js';
+import { initDragTools } from './drag-tools.js';
+import { registerDellCommand, initEnhancedDelete } from './enhanced-delete.js';
 import { initTextboxSearch } from './textbox-search.js';
 import { initSticky } from './sticky.js';
-import { initMessageNote } from './note.js';
+import { registerMessageIndexCommands, initMessageIndex } from './message-index.js';
+import { registerHiddenSwipedCommands, initHideAlarmWatcher } from './hidden-swiped.js';
+import { registerConvertCommand } from './convert.js';
+import { registerEditModeCommand } from './edit-settings.js';
+import { registerFempovQuickAuCommands } from './fempov-quickau.js';
+import { registerFontCommands } from './font-tools.js';
 import { registerDifferenceCommands } from './difference.js';
 import { registerNamingCommands } from './naming.js';
-import { initUndoWatcher } from './undo-manager.js';
+import { registerRestoreCommand, initRestoreWatcher } from './restore.js';
 import { initCharSheetGuard } from './char-sheet-guard.js';
 
 // ─── Panel CSS ────────────────────────────────────────────────────────────
@@ -1097,14 +1103,24 @@ function injectThemeCSS() {
     initMoveSnapshotClearing();
 
     registerBasicCommands();
-    registerFindChangeCommands();
-    initDragFeatures();
-    initTextboxSearch();
-    initSticky();
-    initMessageNote();
-    initHideAlarmWatcher();
+    registerFindsChangeCommands();
+    registerHiddenSwipedCommands();
+    registerMessageIndexCommands();
+    registerConvertCommand();
+    registerEditModeCommand();
+    registerDellCommand();
+    registerFempovQuickAuCommands();
+    registerFontCommands();
     registerDifferenceCommands();
     registerNamingCommands();
-    initUndoWatcher();
+    registerRestoreCommand();
+
+    initDragTools();
+    initEnhancedDelete();
+    initTextboxSearch();
+    initSticky();
+    initMessageIndex();
+    initHideAlarmWatcher();
+    initRestoreWatcher();
     initCharSheetGuard();
 })();

@@ -2,6 +2,10 @@
 // /fonta — FontAwesome 아이콘 유니코드 검색 및 복사 (스크립트 연동 지원)
 // /fontb — 특수 폰트(Mathematical Alphanumeric, Small Caps, Circled 등) 변환 패널 및 커맨드
 
+import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
+import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
+import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
+
 import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
 import { copyText } from './state.js';
 
@@ -506,4 +510,55 @@ export function openFontBPanel(initialText = '') {
     input.addEventListener('input', update);
     update();
     setTimeout(() => input.focus(), 50);
+}
+
+// ─── /fonta, /fontb 명령어 등록 ─────────────────────────────────────────────
+export function registerFontCommands() {
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'fonta', helpString: 'Search FontAwesome icon name or unicode. Usage: /fonta heart or /fonta f004',
+        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'FontAwesome icon name or hex code', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
+        callback: async (_a, value) => {
+            const query = String(value ?? '').trim();
+            if (!query) {
+                openFontAPanel();
+                return '';
+            }
+            const found = lookupFaIcon(query);
+            if (!found) {
+                toastr.warning('일치하는 아이콘이 없습니다.', '', { timeOut: 2000 });
+                return '';
+            }
+            const ok = await copyText(found.result, false);
+            if (ok) toastr.success(found.display, '', { timeOut: 1500 });
+            else toastr.error('Clipboard 접근이 거부되었습니다.', '', { timeOut: 2000 });
+            return found.result;
+        },
+    }));
+
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'fontb', helpString: 'Open special font converter panel or convert text. Usage: /fontb [style] [text]',
+        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: '[style] text or text alone (e.g. bold Hello or script World)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
+        callback: async (_a, value) => {
+            const trimmed = String(value ?? '').trim();
+            if (!trimmed) {
+                openFontBPanel();
+                return '';
+            }
+            const m = trimmed.match(/^([a-zA-Z]+)\s+(.*)$/s);
+            const knownStyles = [
+                'bold', 'italic', 'bolditalic', 'script', 'boldscript', 'fraktur', 'boldfraktur',
+                'doublestruck', 'sans', 'sansbold', 'sansitalic', 'sansbolditalic', 'mono', 'smallcaps',
+                'circled', 'bubbleblack', 'squared', 'squaredblack', 'upsidedown', 'strike',
+                'underline', 'doubleunderline', 'superscript', 'subscript', 'parenthesized', 'fullwidth'
+            ];
+            let style = 'bold', text = trimmed;
+            if (m && knownStyles.includes(m[1].toLowerCase())) {
+                style = m[1].toLowerCase();
+                text = m[2];
+            }
+            const converted = convertSpecialFont(text, style);
+            await copyText(converted);
+            return converted;
+        },
+    }));
 }

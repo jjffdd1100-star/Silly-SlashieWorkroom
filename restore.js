@@ -1,6 +1,9 @@
-// ─── undo-manager.js ────────────────────────────────────────────────────────
+// ─── restore.js ────────────────────────────────────────────────────────────
 // 메시지 수정 및 삭제 내역을 실시간 캡처하여 ST user/files(slashie-undo-history.json)에 저장하고,
-// /ctrlz (수정/삭제 내역 뷰어 및 선택 복원)를 제공합니다.
+// /restore (수정/삭제 내역 뷰어 및 선택 복원)를 제공합니다.
+
+import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
+import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 
 import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
 import { getChat, wsSettings, saveWsSettings } from './state.js';
@@ -187,7 +190,7 @@ function pushUndoSnapshot(snapshot, isDuplicateFn = null) {
 
         await writeUndoHistoryFile();
 
-        const panel = document.getElementById('ws-ctrlzviewer-panel');
+        const panel = document.getElementById('ws-restore-panel');
         if (panel && typeof panel._wsRender === 'function') {
             panel._wsRender();
         }
@@ -575,9 +578,9 @@ function formatUnifiedDiffHtml(beforeText, afterText) {
     }).join('');
 }
 
-// ─── /ctrlz 패널 UI (상단 우측에 0 / [드롭다운] 탑재) ─────────────────────────
-export async function openCtrlZViewerPanel() {
-    const PANEL_ID = 'ws-ctrlzviewer-panel';
+// ─── /restore 패널 UI (상단 우측에 0 / [드롭다운] 탑재) ───────────────────────
+export async function openRestoreViewerPanel() {
+    const PANEL_ID = 'ws-restore-panel';
     if (document.getElementById(PANEL_ID)) { closePanel(PANEL_ID); return; }
     await loadUndoHistory();
     if (document.getElementById(PANEL_ID)) return;
@@ -681,7 +684,7 @@ export async function openCtrlZViewerPanel() {
             const isDeletedItem = item.type === 'deleted_message' || item.type === 'deleted_swipe';
             const contentBox = document.createElement('div');
             contentBox.style.cssText = isDeletedItem
-                ? 'font-size:12.5px;color:var(--ws-text);max-height:120px;overflow-y:auto;line-height:1.5;padding:6px 8px;background:#fff1f2;border-radius:6px;border:1px solid rgba(239,68,68,0.28);white-space:pre-wrap;word-break:break-word;'
+                ? 'font-size:12.5px;color:var(--ws-text);max-height:120px;overflow-y:auto;line-height:1.5;padding:6px 8px;background:rgba(239,68,68,0.12);border-radius:6px;border:1px solid rgba(239,68,68,0.28);white-space:pre-wrap;word-break:break-word;'
                 : 'font-size:12.5px;color:var(--ws-text);max-height:120px;overflow-y:auto;line-height:1.5;padding:6px 8px;background:var(--ws-panel);border-radius:6px;border:1px solid var(--ws-border);white-space:pre-wrap;word-break:break-word;';
 
             if (isDeletedItem) {
@@ -764,7 +767,7 @@ export function syncAllBaselines() {
     _lastChatSnapshot = buildChatSnapshot(chat);
 }
 
-export function initUndoWatcher() {
+export function initRestoreWatcher() {
     if (_watcherInited) return;
     _watcherInited = true;
 
@@ -1040,4 +1043,16 @@ export function initUndoWatcher() {
             syncAllBaselines();
         });
     }
+}
+
+// ─── /restore 명령어 등록 ────────────────────────────────────────────────────
+export function registerRestoreCommand() {
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'restore',
+        helpString: 'Open message edit history viewer to inspect diffs and restore previous edits.',
+        callback: () => {
+            openRestoreViewerPanel();
+            return '';
+        },
+    }));
 }
