@@ -6,9 +6,9 @@ import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.j
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 
-import { parseRange, stripText, stripLeadingTagBlock } from './utils.js';
-import { getChat, loadAndScrollTo } from './state.js';
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
+import { parseRange, stripText, stripLeadingTagBlock } from '../core/utils.js';
+import { getChat, loadAndScrollTo } from '../core/state.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
 import { commonEnumProviders } from '/scripts/slash-commands/SlashCommandCommonEnumsProvider.js';
 
 // ─── /hidden 스크롤 고정(핀) 저장 (채팅별 localStorage) ───────────────────────

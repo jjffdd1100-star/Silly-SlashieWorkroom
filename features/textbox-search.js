@@ -1,8 +1,8 @@
 // ─── textbox-search.js ──────────────────────────────────────────────────────
 // 텍스트박스(사용자 정의 CSS / 캐릭터 설명 / 첫 메시지 / 페르소나 / 로어북 / 프롬프트 편집) 찾기 및 바꾸기.
 
-import { createPanel, getPanelBody, closePanel, centerOf, keepCenter, btn, inputBox, searchOptions, renderList } from './panel-ui.js';
-import { escapeHTML, applyFiller, applyWholeWord, maskTags, ESC_SPECIAL } from './utils.js';
+import { createPanel, getPanelBody, closePanel, centerOf, keepCenter, btn, inputBox, searchOptions, renderList } from '../core/panel-ui.js';
+import { escapeHTML, applyFiller, applyWholeWord, maskTags, ESC_SPECIAL } from '../core/utils.js';
 import {
     loadTextboxSnapshots, getTextboxSnapshotSync,
     saveTextboxSnapshot, deleteTextboxSnapshot,

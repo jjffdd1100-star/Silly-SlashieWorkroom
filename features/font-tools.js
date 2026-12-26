@@ -7,8 +7,8 @@ import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 import { SlashCommandEnumValue, enumTypes } from '/scripts/slash-commands/SlashCommandEnumValue.js';
 
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
-import { copyText } from './state.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
+import { copyText } from '../core/state.js';
 
 // ─── FontAwesome 유니코드 매핑 ───────────────────────────────────────────────
 // 브라우저에 로드된 FontAwesome 스타일시트에서 실시간으로 아이콘 이름과 유니코드를 추출.

@@ -7,7 +7,7 @@ import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 import { SlashCommandEnumValue } from '/scripts/slash-commands/SlashCommandEnumValue.js';
 
-import { parseRange } from './utils.js';
+import { parseRange } from '../core/utils.js';
 import { openDifferenceReviewQueue } from './difference.js';
 
 // {{user}}/{{char}}는 전송 전 플레이스홀더로 보호했다가 응답 수신 후 복원.

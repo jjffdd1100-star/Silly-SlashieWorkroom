@@ -7,8 +7,8 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
-import { copyText } from './state.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
+import { copyText } from '../core/state.js';
 import { SlashCommandEnumValue, enumTypes } from '/scripts/slash-commands/SlashCommandEnumValue.js';
 import { KR_SURNAME_RECOMMEND_SAMPLES } from './naming-data.js';
 import {

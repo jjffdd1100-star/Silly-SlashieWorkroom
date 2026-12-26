@@ -3,9 +3,9 @@
 
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
-import { raiseToTop, wsSettings, saveWsSettings, copyText } from './state.js';
-import { makeDraggable } from './panel-ui.js';
-import { escapeHTML } from './utils.js';
+import { raiseToTop, wsSettings, saveWsSettings, copyText } from '../core/state.js';
+import { makeDraggable } from '../core/panel-ui.js';
+import { escapeHTML } from '../core/utils.js';
 
 const STORAGE_KEY = 'slashieSticky';
 

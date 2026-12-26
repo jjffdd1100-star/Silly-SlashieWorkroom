@@ -5,10 +5,10 @@ import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.j
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 
-import { escapeHTML, buildAllMatches, applyWholeWord, applyFiller, maskTags, maskReasoningBlocks, parseChangeRangeInput, parseRangeInputFlexible } from './utils.js';
-import { getChat, editMessage, editTranslatedText, wsSettings, getLastChatSelection } from './state.js';
-import { createPanel, getPanelBody, closePanel, centerOf, keepCenter, btn, inputBox, searchOptions, renderList, makeFollowChk } from './panel-ui.js';
-import { applyDOMHighlights, clearDOMHighlights, updateCurrentMark, scrollToMark } from './highlight.js';
+import { escapeHTML, buildAllMatches, applyWholeWord, applyFiller, maskTags, maskReasoningBlocks, parseChangeRangeInput, parseRangeInputFlexible } from '../core/utils.js';
+import { getChat, editMessage, editTranslatedText, wsSettings, getLastChatSelection } from '../core/state.js';
+import { createPanel, getPanelBody, closePanel, centerOf, keepCenter, btn, inputBox, searchOptions, renderList, makeFollowChk } from '../core/panel-ui.js';
+import { applyDOMHighlights, clearDOMHighlights, updateCurrentMark, scrollToMark } from '../core/highlight.js';
 
 // find/change 패널 상호배타 처리 — 같은 종류가 이미 열려있으면 토글로 닫히고,
 // 다른 종류가 열려있으면 기존 패널과 하이라이트를 정리한 뒤 새 패널을 연다.

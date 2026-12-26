@@ -4,7 +4,7 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 
-import { wsSettings } from './state.js';
+import { wsSettings } from '../core/state.js';
 
 let _delBtnObserver = null;
 let _ensureDeleteExtraButtonsRef = null;

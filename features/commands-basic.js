@@ -1,7 +1,7 @@
 // ─── commands-basic.js ──────────────────────────────────────────────────────
 // 기본 채팅 조작·이동·스크롤·접기·복사·글자수·카탈로그·초기화 커맨드 모음:
 // /collapse /expand /up /down /goto /message-button /message-bottom /message-mb
-// /chat-button /chat-bottom /move /undo /clip /word /slashie /deleteSlashielocalStorage
+// /chat-button /chat-bottom /move /undo /clip /word /slashie /deletelocalStorage
 
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
@@ -9,13 +9,13 @@ import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/Sla
 import { extension_settings } from '/scripts/extensions.js';
 import { getTokenCountAsync } from '/scripts/tokenizers.js';
 
-import { parseRange, stripText, wrapCollapsedText, unwrapCollapsedText, stripLeadingTagBlock, stripReasoningBlocks, escapeHTML } from './utils.js';
+import { parseRange, stripText, wrapCollapsedText, unwrapCollapsedText, stripReasoningBlocks, escapeHTML } from '../core/utils.js';
 import {
-    SUMMARY, getChat, editMessage, transformMessageAndTranslation,
+    SUMMARY, getChat, transformMessageAndTranslation,
     loadMessagesUntil, loadAndScrollTo, copyText, copyFullChat, getSearchableText,
     resetSlashieLocalStorage, getMoveSnapshot, setMoveSnapshot, getLastChatSelection,
-} from './state.js';
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
+} from '../core/state.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
 import { resetStickyUI } from './sticky.js';
 import { refreshEnhancedDeleteObserver } from './enhanced-delete.js';
 import { closeEditModePanel } from './edit-settings.js';
@@ -657,7 +657,7 @@ export function registerBasicCommands() {
         },
     }));
 
-    // ─── /slashie & /deleteSlashielocalStorage & /deletelocalStorage ──────
+    // ─── /slashie & /deletelocalStorage ──────────────────────────────────
     function formatBytes(bytes) {
         if (bytes < 1024) return `${bytes} B`;
         if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

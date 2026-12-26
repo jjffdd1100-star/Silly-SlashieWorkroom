@@ -459,7 +459,6 @@ const WS_DEFAULT_HL_CUR_RGB = '#000000', WS_DEFAULT_HL_CUR_ALPHA = 75;
 export const WS_DEFAULT_HL_POSITION_PERCENT = 17;
 
 const WS_DEFAULT_STICKY_RGB = '#FEF2B5', WS_DEFAULT_STICKY_ALPHA = 100;
-const WS_DEFAULT_INDEX_RGB = '#FF3399', WS_DEFAULT_INDEX_ALPHA = 90;
 
 function defaultStickyUI() {
     return {
@@ -476,7 +475,6 @@ function createDefaultWsSettings() {
         hlCurEnabled: false, hlCurRgb: WS_DEFAULT_HL_CUR_RGB, hlCurAlpha: WS_DEFAULT_HL_CUR_ALPHA,
         hlPositionEnabled: false, hlPositionPercent: WS_DEFAULT_HL_POSITION_PERCENT,
         undoSlots: 0,
-        indexRgb: WS_DEFAULT_INDEX_RGB, indexAlpha: WS_DEFAULT_INDEX_ALPHA, indexFontColor: '',
         usdKrwRate: 1420, gbpKrwRate: 1950,
         enhancedDelete: false,
         ignoreReasoningBlocks: false,
@@ -508,9 +506,6 @@ function loadWsSettings() {
             hlPositionPercent: (typeof parsed.hlPositionPercent === 'number' && Number.isFinite(parsed.hlPositionPercent) && parsed.hlPositionPercent >= 0 && parsed.hlPositionPercent <= 100)
                 ? parsed.hlPositionPercent : WS_DEFAULT_HL_POSITION_PERCENT,
             undoSlots: (typeof parsed.undoSlots === 'number' && Number.isFinite(parsed.undoSlots) && parsed.undoSlots >= 0 && parsed.undoSlots <= 5) ? Math.floor(parsed.undoSlots) : 0,
-            indexRgb: validHex(parsed.indexRgb, WS_DEFAULT_INDEX_RGB),
-            indexAlpha: validAlpha(parsed.indexAlpha, WS_DEFAULT_INDEX_ALPHA),
-            indexFontColor: typeof parsed.indexFontColor === 'string' ? parsed.indexFontColor.trim() : '',
             usdKrwRate: validPosNum(parsed.usdKrwRate, 1420),
             gbpKrwRate: validPosNum(parsed.gbpKrwRate, 1950),
             enhancedDelete: !!parsed.enhancedDelete,
@@ -553,7 +548,6 @@ export function resetSlashieLocalStorage() {
     Object.assign(wsSettings, createDefaultWsSettings());
     applyWsHlColor();
     applyWsHlCurColor();
-    applyWsIndexColor();
     applyWsQrBtnStyle();
     return removedCount;
 }
@@ -569,11 +563,6 @@ export function applyWsHlColor() {
 export function applyWsHlCurColor() {
     const color = wsSettings.hlCurEnabled ? hexAlphaToRgba(wsSettings.hlCurRgb, wsSettings.hlCurAlpha) : WS_DEFAULT_HL_CUR_COLOR;
     document.documentElement.style.setProperty('--ws-hl-cur-bg', color);
-}
-
-export function applyWsIndexColor() {
-    document.documentElement.style.setProperty('--ws-index-bg', hexAlphaToRgba(wsSettings.indexRgb, wsSettings.indexAlpha));
-    document.documentElement.style.setProperty('--ws-index-font', wsSettings.indexFontColor || 'var(--ws-text)');
 }
 
 export function applyWsQrBtnStyle() {

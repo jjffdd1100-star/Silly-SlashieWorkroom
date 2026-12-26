@@ -8,9 +8,9 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
-import { createPanel, getPanelBody, closePanel, getViewportBounds } from './panel-ui.js';
-import { raiseToTopHigh, getChat, editMessage } from './state.js';
-import { escapeHTML } from './utils.js';
+import { createPanel, getPanelBody, closePanel, getViewportBounds } from '../core/panel-ui.js';
+import { raiseToTopHigh, getChat, editMessage } from '../core/state.js';
+import { escapeHTML } from '../core/utils.js';
 import { commonEnumProviders } from '/scripts/slash-commands/SlashCommandCommonEnumsProvider.js';
 
 const PANEL_ID = 'ws-diff-panel';

@@ -5,9 +5,9 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
-import { getChat, wsSettings, saveWsSettings } from './state.js';
-import { escapeHTML } from './utils.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
+import { getChat, wsSettings, saveWsSettings } from '../core/state.js';
+import { escapeHTML } from '../core/utils.js';
 
 const UNDO_FILE_NAME = 'slashie-undo-history.json';
 const UNDO_FILE_PATH = `user/files/${UNDO_FILE_NAME}`;

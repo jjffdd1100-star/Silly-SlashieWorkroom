@@ -1,10 +1,10 @@
 // ─── drag-tools.js ─────────────────────────────────────────────────────────
 // 채팅 본문 드래그 선택 시 뜨는 퀵 툴 필 (즉시 /change 검색 및 빠른 수정·앞뒤 삽입).
 
-import { ESC_SPECIAL, smartInsertSpacing } from './utils.js';
-import { getChat, editMessage, editTranslatedText, wsSettings, setLastChatSelection, clearLastChatSelection } from './state.js';
-import { createPanel, getPanelBody, closePanel, inputBox, btn } from './panel-ui.js';
-import { safeHighlight } from './highlight.js';
+import { ESC_SPECIAL, smartInsertSpacing } from '../core/utils.js';
+import { getChat, editMessage, editTranslatedText, wsSettings, setLastChatSelection, clearLastChatSelection } from '../core/state.js';
+import { createPanel, getPanelBody, closePanel, inputBox, btn } from '../core/panel-ui.js';
+import { safeHighlight } from '../core/highlight.js';
 import { runChange } from './finds-change.js';
 
 // ─── 드래그 빠른 수정 (선택 앞뒤 문맥 기반 위치 특정) ─────────────────────────

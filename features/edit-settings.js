@@ -1,5 +1,5 @@
 // ─── edit-settings.js ─────────────────────────────────────────────────────────
-// /edit (/editmode) — Slashie 세부 설정 패널 (검색 옵션, 하이라이트/스티키/인덱스 색상, 선택 삭제).
+// /edit (/editmode) — Slashie 세부 설정 패널 (검색 옵션, 하이라이트/스티키 색상, 선택 삭제).
 
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
@@ -8,8 +8,8 @@ import {
     wsSettings, saveWsSettings,
     applyWsHlColor, applyWsHlCurColor, applyWsQrBtnStyle,
     WS_DEFAULT_HL_POSITION_PERCENT, raiseToTop,
-} from './state.js';
-import { makeDraggable } from './panel-ui.js';
+} from '../core/state.js';
+import { makeDraggable } from '../core/panel-ui.js';
 import { stickyData, applyStickyColor, persistStickyUI } from './sticky.js';
 import { refreshEnhancedDeleteObserver } from './enhanced-delete.js';
 

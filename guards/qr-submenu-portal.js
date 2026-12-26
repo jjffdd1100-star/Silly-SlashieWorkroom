@@ -524,9 +524,9 @@ export async function initQrSubmenuPortal() {
     injectQrPortalCSS();
     try {
         const [{ ContextMenu }, { MenuItem }, { SubMenu }] = await Promise.all([
-            import('../../quick-reply/src/ui/ctx/ContextMenu.js'),
-            import('../../quick-reply/src/ui/ctx/MenuItem.js'),
-            import('../../quick-reply/src/ui/ctx/SubMenu.js'),
+            import('../../../quick-reply/src/ui/ctx/ContextMenu.js'),
+            import('../../../quick-reply/src/ui/ctx/MenuItem.js'),
+            import('../../../quick-reply/src/ui/ctx/SubMenu.js'),
         ]);
         applyPrototypes(ContextMenu, MenuItem, SubMenu);
     } catch {

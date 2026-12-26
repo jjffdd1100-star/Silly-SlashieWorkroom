@@ -4,8 +4,8 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 
-import { wsSettings, saveWsSettings } from './state.js';
-import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
+import { wsSettings, saveWsSettings } from '../core/state.js';
+import { createPanel, getPanelBody, closePanel } from '../core/panel-ui.js';
 
 // 단위 정의 (첫 번째 키 = 기본 왼쪽 입력 단위)
 const WS_UNIT_DEFS = {
