@@ -6,6 +6,7 @@
     "optional": [],
     "js": "index.js",
     "css": "",
+    "generate_interceptor": "slashie_collapse_interceptor",
     "author": "gong",
     "version": "1.1.8",
     "homePage": "https://github.com/jjffdd1100-star/Silly-SlashieWorkroom",

@@ -6,10 +6,12 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
+import { extension_settings } from '/scripts/extensions.js';
+import { getTokenCountAsync } from '/scripts/tokenizers.js';
 
-import { parseRange, stripText, expandDetails, stripLeadingTagBlock, stripReasoningBlocks } from './utils.js';
+import { parseRange, stripText, wrapCollapsedText, unwrapCollapsedText, stripLeadingTagBlock, stripReasoningBlocks, escapeHTML } from './utils.js';
 import {
-    SUMMARY, getChat, editMessage,
+    SUMMARY, getChat, editMessage, transformMessageAndTranslation,
     loadMessagesUntil, loadAndScrollTo, copyText, copyFullChat, getSearchableText,
     resetSlashieLocalStorage, getMoveSnapshot, setMoveSnapshot, getLastChatSelection,
 } from './state.js';
@@ -18,6 +20,7 @@ import { resetStickyUI } from './sticky.js';
 import { refreshEnhancedDeleteObserver } from './enhanced-delete.js';
 import { closeEditModePanel } from './edit-settings.js';
 import { syncAllBaselines } from './restore.js';
+import { createMessageEnumProvider } from './slash-autocomplete.js';
 
 // ─── 이동 엔진 (reload 없이 배열+DOM 직접 패치) ──────────────────────────────
 async function ensureRangeLoaded(minIdx, maxIdx) {
@@ -129,8 +132,7 @@ const SLASHIE_COMMAND_CATEGORIES = [
         category: '메모 · 상태 관리',
         items: [
             { cmd: '/sticky', desc: '화면 위 포스트잇 메모장 열기/닫기' },
-            { cmd: '/index', desc: '메시지에 인덱스 메모 스티커 추가·수정' },
-            { cmd: '/indexed', desc: '인덱스가 달린 메시지 목록 조회' },
+            { cmd: '/stickypad', desc: 'files에 저장되는 2단 구조화 메모패드 열기/닫기' },
             { cmd: '/hidden', desc: '숨김 처리된 메시지 목록 조회' },
             { cmd: '/hidealarm', desc: '지정 메시지 숨김 변경 시 알림 표시' },
             { cmd: '/swiped', desc: '스와이프가 여러 개인 메시지 목록 조회' },
@@ -139,7 +141,7 @@ const SLASHIE_COMMAND_CATEGORIES = [
     {
         category: '채팅 탐색',
         items: [
-            { cmd: '/goto', desc: '지정 번호의 메시지로 바로 이동' },
+            { cmd: '/goto', desc: '지정 번호의 메시지로 즉시 이동 (기본 /chat-jump에서 이동 애니메이션·반짝임 제외)' },
             { cmd: '/up', desc: '채팅 최상단으로 스크롤' },
             { cmd: '/down', desc: '채팅 최하단으로 스크롤' },
             { cmd: '/chat-button', desc: '채팅 화면을 한 스텝 위로 스크롤' },
@@ -154,7 +156,7 @@ const SLASHIE_COMMAND_CATEGORIES = [
         items: [
             { cmd: '/fempov', desc: '캐릭터 설명·인사말을 FemPOV로 변환 후 검토' },
             { cmd: '/quickau', desc: '캐릭터 설명·첫 메시지를 원하는 AU로 각색' },
-            { cmd: '/naming', desc: '오프라인 한국어·영어 이름 생성 & 영어 애칭 검색' },
+            { cmd: '/naming', desc: '오프라인 한국어·영어 이름 생성, 한글 이름 맞춤 성씨 추천 & 영어 애칭 검색' },
             { cmd: '/convert', desc: '단위·나이·D-day·환율($/£) 변환기' },
             { cmd: '/clip', desc: '선택 텍스트·입력창·메시지·전체 채팅 복사' },
             { cmd: '/word', desc: '채팅·지정 범위 글자 수 및 단어 수 계산' },
@@ -165,9 +167,10 @@ const SLASHIE_COMMAND_CATEGORIES = [
     {
         category: '설정 · 안내',
         items: [
-            { cmd: '/edit', desc: 'Slashie 세부 설정 패널 열기/닫기' },
+            { cmd: '/edit', desc: 'Slashie 세부 설정(검색·하이라이트·빠른 답장 버튼 모양 등) 패널 열기/닫기' },
             { cmd: '/slashie', desc: 'Slashie 슬래시 커맨드 목록 보기' },
-            { cmd: '/deleteSlashielocalStorage', desc: '브라우저 localStorage 내 Slashie 데이터 삭제 및 기본값 초기화' },
+            { cmd: '/deletelocalStorage', desc: '브라우저 localStorage를 그룹별로 조회하고 불필요한 확장 찌꺼기 삭제' },
+            { cmd: '/deleteSlashielocalStorage', desc: '브라우저 localStorage 내 Slashie 데이터 즉시 삭제 및 기본값 초기화' },
         ],
     },
 ];
@@ -263,32 +266,111 @@ function openSlashieCommandsPanel() {
 }
 
 export function registerBasicCommands() {
+    async function persistChatChanges() {
+        const ctx = SillyTavern.getContext();
+        if (typeof ctx.saveChat === 'function') await ctx.saveChat();
+        else if (typeof ctx.saveChatConditional === 'function') await ctx.saveChatConditional();
+        else if (typeof ctx.saveChatDebounced === 'function') ctx.saveChatDebounced();
+    }
+
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'collapse', helpString: 'Wrap message(s) in details tag. Usage: /collapse 2 or /collapse 2-5',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index or range', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
+        unnamedArgumentList: [SlashCommandArgument.fromProps({
+            description: 'Message index or range',
+            typeList: [ARGUMENT_TYPE.STRING],
+            isRequired: true,
+            enumProvider: createMessageEnumProvider({ allowRange: true }),
+        })],
         callback: async (_a, value) => {
             const idxs = parseRange(value); if (!idxs) return '';
+            let changed = false;
             for (const idx of idxs) {
                 const msg = getChat()?.[idx];
-                if (!msg || msg.mes.includes(`<summary>${SUMMARY}</summary>`)) continue;
-                await editMessage(idx, `<details>\n<summary>${SUMMARY}</summary>\n\n${msg.mes}\n\n</details>`, true);
+                if (!msg) continue;
+                if (await transformMessageAndTranslation(idx, text => wrapCollapsedText(text, SUMMARY), true)) {
+                    changed = true;
+                }
             }
-            await SillyTavern.getContext().saveChat?.();
+            if (changed) await persistChatChanges();
             document.querySelector(`[mesid="${idxs[idxs.length - 1]}"]`)?.scrollIntoView({ block: 'start' }); return '';
         },
     }));
 
+    // Exclude collapsed <details> blocks from AI prompt injection while keeping them visible to the user
+    const COLLAPSED_DETAILS_RE = /<details\b[^>]*>\s*<summary>\s*꒰⍤꒱ ༘(?:&#42;|\*) Collapsed\s*<\/summary>[\s\S]*?<\/details>/gi;
+    const stripCollapsedDetails = (text) => {
+        if (typeof text !== 'string' || !text.toLowerCase().includes('<details')) return text;
+        return text.replace(COLLAPSED_DETAILS_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+    };
+    globalThis.slashie_collapse_interceptor = async function slashie_collapse_interceptor(chat) {
+        if (!Array.isArray(chat)) return;
+        for (const msg of chat) {
+            if (!msg || typeof msg.mes !== 'string') continue;
+            const stripped = stripCollapsedDetails(msg.mes);
+            if (stripped !== msg.mes) msg.mes = stripped;
+        }
+    };
+    try {
+        if (!Array.isArray(extension_settings.regex)) extension_settings.regex = [];
+        const regexName = '[Slashie] Strip Collapsed <details>';
+        const regexId = 'slashie-strip-collapsed-details';
+        const exactFindRegex = '/<details\\b[^>]*>\\s*<summary>\\s*꒰⍤꒱ ༘(?:&#42;|\\*) Collapsed\\s*<\\/summary>[\\s\\S]*?<\\/details>/gi';
+        const existing = extension_settings.regex.find(s => s && (s.id === regexId || s.scriptName === regexName));
+        if (existing) {
+            existing.findRegex = exactFindRegex;
+            existing.replaceString = '';
+            existing.promptOnly = true;
+            existing.markdownOnly = false;
+            existing.disabled = false;
+            existing.placement = [1, 2];
+        } else {
+            extension_settings.regex.push({
+                id: regexId,
+                scriptName: regexName,
+                findRegex: exactFindRegex,
+                replaceString: '',
+                trimStrings: [],
+                placement: [1, 2],
+                disabled: false,
+                markdownOnly: false,
+                promptOnly: true,
+                substituteRegex: 0,
+                minDepth: null,
+                maxDepth: null,
+            });
+        }
+        const ctx = SillyTavern.getContext();
+        if (ctx?.eventSource && ctx?.event_types?.CHAT_COMPLETION_PROMPT_READY) {
+            ctx.eventSource.on(ctx.event_types.CHAT_COMPLETION_PROMPT_READY, (data) => {
+                if (!Array.isArray(data?.chat)) return;
+                for (const m of data.chat) {
+                    if (m && typeof m.content === 'string') m.content = stripCollapsedDetails(m.content);
+                }
+            });
+        }
+    } catch (err) {
+        console.warn('[Slashie/collapse] strip setup failed:', err);
+    }
+
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'expand', helpString: 'Unwrap message(s) from details tag. Usage: /expand 2 or /expand 2-5',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index or range', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
+        unnamedArgumentList: [SlashCommandArgument.fromProps({
+            description: 'Message index or range',
+            typeList: [ARGUMENT_TYPE.STRING],
+            isRequired: true,
+            enumProvider: createMessageEnumProvider({ allowRange: true }),
+        })],
         callback: async (_a, value) => {
             const idxs = parseRange(value); if (!idxs) return '';
+            let changed = false;
             for (const idx of idxs) {
                 const msg = getChat()?.[idx];
-                if (!msg || !/<details\b[^>]*>/i.test(msg.mes)) continue;
-                await editMessage(idx, expandDetails(msg.mes), true);
+                if (!msg) continue;
+                if (await transformMessageAndTranslation(idx, text => unwrapCollapsedText(text, SUMMARY), true)) {
+                    changed = true;
+                }
             }
-            await SillyTavern.getContext().saveChat?.();
+            if (changed) await persistChatChanges();
             document.querySelector(`[mesid="${idxs[idxs.length - 1]}"]`)?.scrollIntoView({ block: 'start' }); return '';
         },
     }));
@@ -411,22 +493,43 @@ export function registerBasicCommands() {
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'goto', helpString: 'Scroll to message by index. Usage: /goto 5',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index', typeList: [ARGUMENT_TYPE.NUMBER], isRequired: true })],
-        callback: (_a, value) => {
+        unnamedArgumentList: [SlashCommandArgument.fromProps({
+            description: 'Message index',
+            typeList: [ARGUMENT_TYPE.NUMBER],
+            isRequired: true,
+            enumProvider: createMessageEnumProvider({ allowRange: false }),
+        })],
+        callback: async (_a, value) => {
             const idx = parseInt(value, 10); if (isNaN(idx)) return '';
             const chat = getChat();
             if (!Array.isArray(chat) || !chat.length) { toastr.warning('채팅 메시지가 없습니다.'); return ''; }
             if (idx < 0 || idx >= chat.length) { toastr.warning(`0~${chat.length - 1} 사이의 숫자를 입력해 주세요.`); return ''; }
-            loadAndScrollTo(idx); return '';
+            await loadAndScrollTo(idx); return '';
         },
     }));
 
     // ─── /move ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'move', helpString: 'Move message(s) to target index. Usage: /move 2 10',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Source index or range, then target index', typeList: [ARGUMENT_TYPE.STRING], isRequired: true })],
+        splitUnnamedArgument: true,
+        unnamedArgumentList: [
+            SlashCommandArgument.fromProps({
+                description: 'Source index or range (e.g. 2 or 2-5)',
+                typeList: [ARGUMENT_TYPE.STRING],
+                isRequired: true,
+                enumProvider: createMessageEnumProvider({ allowRange: true }),
+            }),
+            SlashCommandArgument.fromProps({
+                description: 'Target message index',
+                typeList: [ARGUMENT_TYPE.NUMBER],
+                isRequired: true,
+                enumProvider: createMessageEnumProvider({ allowRange: false, includeEndTarget: true }),
+            }),
+        ],
         callback: async (_a, value) => {
-            const parts = String(value).trim().split(/\s+/);
+            const parts = Array.isArray(value)
+                ? value.map(v => String(v ?? '').trim()).filter(Boolean)
+                : String(value ?? '').trim().split(/\s+/);
             if (parts.length !== 2) return '';
             const idxs = parseRange(parts[0]);
             if (!idxs || !idxs.length || !/^\d+$/.test(parts[1])) return '';
@@ -465,7 +568,12 @@ export function registerBasicCommands() {
     // ─── /clip ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'clip', helpString: 'Copy messages, text, or selection to clipboard. Usage: /clip, /clip 2, /clip 2-5',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index, range, or literal text. Omit for selection/input/full chat.', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
+        unnamedArgumentList: [SlashCommandArgument.fromProps({
+            description: 'Message index, range, or literal text. Omit for selection/input/full chat.',
+            typeList: [ARGUMENT_TYPE.STRING],
+            isRequired: false,
+            enumProvider: createMessageEnumProvider({ allowRange: true }),
+        })],
         callback: async (_a, value) => {
             const trimmed = String(value ?? '').trim();
             if (trimmed && !parseRange(trimmed)) {
@@ -507,12 +615,19 @@ export function registerBasicCommands() {
 
     // ─── /word ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'word', helpString: 'Count characters. Usage: /word, /word 2, /word 2-5',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index or range. Omit for full chat.', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
-        callback: (_a, value) => {
+        name: 'word', helpString: 'Count characters and tokens. Usage: /word, /word 2, /word 2-5',
+        unnamedArgumentList: [SlashCommandArgument.fromProps({
+            description: 'Message index or range. Omit for full chat.',
+            typeList: [ARGUMENT_TYPE.STRING],
+            isRequired: false,
+            enumProvider: createMessageEnumProvider({ allowRange: true }),
+        })],
+        callback: async (_a, value) => {
             const trimmed = String(value ?? '').trim();
             let withSpaces = 0, noSpaces = 0, words = 0;
+            const collectedTexts = [];
             const addText = text => {
+                collectedTexts.push(text);
                 withSpaces += text.length;
                 noSpaces += text.replace(/\s/g, '').length;
                 const w = text.trim();
@@ -530,12 +645,189 @@ export function registerBasicCommands() {
                     addText(stripText(stripReasoningBlocks(getSearchableText(msg))));
                 }
             }
-            toastr.info(`공백 포함: ${withSpaces.toLocaleString()}<br>공백 제외: ${noSpaces.toLocaleString()}<br>단어: ${words.toLocaleString()}`, '', { timeOut: 12000, escapeHtml: false });
+            let tokenCount = 0;
+            try {
+                tokenCount = await getTokenCountAsync(collectedTexts.join('\n'));
+            } catch { }
+            toastr.info(
+                `공백 포함: ${withSpaces.toLocaleString()}<br>공백 제외: ${noSpaces.toLocaleString()}<br>단어: ${words.toLocaleString()}<br>토큰: ${tokenCount.toLocaleString()}`,
+                '',
+                { timeOut: 0, extendedTimeOut: 0, closeButton: true, tapToDismiss: false, escapeHtml: false },
+            );
             return '';
         },
     }));
 
-    // ─── /slashie & /deleteSlashielocalStorage ─────────────────────────────
+    // ─── /slashie & /deleteSlashielocalStorage & /deletelocalStorage ──────
+    function formatBytes(bytes) {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function groupLocalStorageKey(key) {
+        const k = String(key || '');
+        const lower = k.toLowerCase();
+        const CORE_EXACT = new Set([
+            'i18nextlng', 'navlockon', 'activecharacter', 'language',
+            'theme', 'customcss', 'csrf', 'token',
+        ]);
+        if (
+            CORE_EXACT.has(lower)
+            || /^(sillytavern|accountstorage|account_|user_|st_|csrf|auth)/.test(lower)
+        ) {
+            return { name: 'SillyTavern 코어 (주의)', isCore: true };
+        }
+        if (/^(ws_|slashie)/.test(lower)) return { name: 'Slashie', isCore: false };
+        if (/^stwii/.test(lower)) return { name: 'WorldInfoInfo', isCore: false };
+        if (/^(mb_|memorybook)/.test(lower)) return { name: 'MemoryBooks', isCore: false };
+
+        const match = k.match(/^([A-Za-z0-9]{2,24})[_\-:.]/);
+        if (match) return { name: match[1], isCore: false };
+        return { name: '기타 (단독 키)', isCore: false };
+    }
+
+    function openLocalStorageManagerPanel() {
+        const PANEL_ID = 'ws-localstorage-panel';
+        if (document.getElementById(PANEL_ID)) { closePanel(PANEL_ID); return; }
+
+        const panel = createPanel(PANEL_ID);
+        panel.style.width = 'min(380px, 92vw)';
+        const body = getPanelBody(panel);
+
+        body.innerHTML = `
+            <div style="font-weight:600;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span><i class="fa-solid fa-database" style="margin-right:6px;color:var(--SmartThemeQuoteColor,inherit);"></i>localStorage 정리</span>
+                <span class="ws-ls-stats" style="font-family:monospace;font-size:11px;color:var(--ws-text2);font-weight:500;"></span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+                <input type="text" class="ws-ls-search" placeholder="키 또는 값 검색..." autocomplete="off" spellcheck="false" style="flex:1 1 auto;min-width:0;box-sizing:border-box;padding:7px 10px;font-size:13px;border:1px solid var(--ws-border);border-radius:6px;background:var(--ws-panel2);color:inherit;outline:none;" />
+                <button type="button" class="ws-ls-refresh" title="새로고침" style="flex:0 0 auto;padding:7px 10px;font-size:12px;border:1px solid var(--ws-border);border-radius:6px;background:var(--ws-panel2);color:var(--ws-text2);cursor:pointer;"><i class="fa-solid fa-rotate"></i></button>
+            </div>
+            <div style="font-size:11px;color:var(--ws-text2);margin-bottom:8px;">그룹을 눌러 키를 확인하거나 불필요한 확장 데이터를 삭제하세요.</div>
+            <div class="ws-thin-scroll ws-ls-list" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;"></div>
+        `;
+
+        const statsEl = body.querySelector('.ws-ls-stats');
+        const searchEl = body.querySelector('.ws-ls-search');
+        const refreshBtn = body.querySelector('.ws-ls-refresh');
+        const listEl = body.querySelector('.ws-ls-list');
+
+        const render = () => {
+            const query = searchEl.value.trim().toLowerCase();
+            const groupsMap = new Map();
+            let totalKeys = 0;
+            let totalBytes = 0;
+
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (!key) continue;
+                const val = localStorage.getItem(key) ?? '';
+                if (query && !key.toLowerCase().includes(query) && !val.toLowerCase().includes(query)) continue;
+                const bytes = (key.length + val.length) * 2;
+                totalKeys++;
+                totalBytes += bytes;
+
+                const g = groupLocalStorageKey(key);
+                if (!groupsMap.has(g.name)) {
+                    groupsMap.set(g.name, { name: g.name, isCore: g.isCore, bytes: 0, items: [] });
+                }
+                const grp = groupsMap.get(g.name);
+                grp.bytes += bytes;
+                grp.items.push({ key, val, bytes });
+            }
+
+            statsEl.textContent = `${totalKeys}개 · ${formatBytes(totalBytes)}`;
+
+            const groups = Array.from(groupsMap.values()).sort((a, b) => {
+                if (a.isCore !== b.isCore) return a.isCore ? 1 : -1;
+                return b.bytes - a.bytes;
+            });
+
+            if (groups.length === 0) {
+                listEl.innerHTML = `<div style="text-align:center;color:var(--ws-text2);font-size:12px;padding:18px 0;">일치하는 localStorage 항목이 없습니다.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = groups.map(grp => {
+                grp.items.sort((a, b) => b.bytes - a.bytes);
+                const rowsHtml = grp.items.map(item => {
+                    const preview = item.val.replace(/\s+/g, ' ').slice(0, 80);
+                    return `
+                        <div class="ws-ls-item" style="border-top:1px solid var(--ws-border);padding:6px 0 2px;display:flex;flex-direction:column;gap:3px;">
+                            <div style="display:flex;align-items:center;gap:6px;">
+                                <code style="flex:1 1 auto;min-width:0;font-size:11.5px;word-break:break-all;font-weight:600;color:inherit;">${escapeHTML(item.key)}</code>
+                                <span style="font-family:monospace;font-size:10.5px;color:var(--ws-text2);white-space:nowrap;">${formatBytes(item.bytes)}</span>
+                                <button type="button" class="ws-ls-del-one" data-key="${escapeHTML(item.key)}" title="이 키 삭제" style="flex:0 0 auto;border:1px solid var(--ws-border);border-radius:4px;background:transparent;color:var(--ws-text2);padding:2px 6px;font-size:11px;cursor:pointer;"><i class="fa-solid fa-trash"></i></button>
+                            </div>
+                            <div class="ws-ls-preview" style="font-size:11px;color:var(--ws-text2);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="클릭하여 전체 값 보기">${escapeHTML(preview || '(빈 값)')}</div>
+                            <pre class="ws-ls-full" style="display:none;margin:2px 0 0;padding:6px;border-radius:5px;border:1px solid var(--ws-border);background:rgba(0,0,0,0.22);font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:130px;overflow-y:auto;">${escapeHTML(item.val)}</pre>
+                        </div>
+                    `;
+                }).join('');
+
+                const coreBadge = grp.isCore
+                    ? `<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(248,113,113,0.16);color:#fca5a5;border:1px solid rgba(248,113,113,0.38);">코어</span>`
+                    : '';
+
+                return `
+                    <details style="border:1px solid var(--ws-border);border-radius:6px;padding:7px 10px;background:var(--ws-panel2);">
+                        <summary style="display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;user-select:none;">
+                            <i class="fa-solid fa-folder" style="font-size:12px;color:var(--SmartThemeQuoteColor,inherit);flex-shrink:0;"></i>
+                            <span style="flex:1 1 auto;min-width:0;font-size:12px;font-weight:600;word-break:break-word;">${escapeHTML(grp.name)}</span>
+                            ${coreBadge}
+                            <span style="font-family:monospace;font-size:11px;color:var(--ws-text2);white-space:nowrap;">${grp.items.length} · ${formatBytes(grp.bytes)}</span>
+                            <button type="button" class="ws-ls-del-grp" data-grp="${escapeHTML(grp.name)}" data-core="${grp.isCore ? '1' : '0'}" style="flex:0 0 auto;border:1px solid var(--ws-border);border-radius:4px;background:transparent;color:var(--ws-text2);padding:2px 7px;font-size:11px;cursor:pointer;">삭제</button>
+                        </summary>
+                        <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+                            ${rowsHtml}
+                        </div>
+                    </details>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('.ws-ls-preview').forEach(el => {
+                el.addEventListener('click', () => {
+                    const pre = el.nextElementSibling;
+                    if (pre) pre.style.display = pre.style.display === 'none' ? 'block' : 'none';
+                });
+            });
+
+            listEl.querySelectorAll('.ws-ls-del-one').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const k = btn.getAttribute('data-key');
+                    if (!k) return;
+                    localStorage.removeItem(k);
+                    render();
+                });
+            });
+
+            listEl.querySelectorAll('.ws-ls-del-grp').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const grpName = btn.getAttribute('data-grp');
+                    const isCore = btn.getAttribute('data-core') === '1';
+                    const targetGrp = groups.find(g => g.name === grpName);
+                    if (!targetGrp) return;
+                    if (isCore && !window.confirm(`SillyTavern 코어 키 ${targetGrp.items.length}개를 정말 삭제할까요? (언어/테마/잠금 상태 등이 초기화될 수 있습니다)`)) {
+                        return;
+                    }
+                    for (const item of targetGrp.items) {
+                        localStorage.removeItem(item.key);
+                    }
+                    toastr.success(`${grpName} (${targetGrp.items.length}개 키) 삭제됨`, '', { timeOut: 2200 });
+                    render();
+                });
+            });
+        };
+
+        searchEl.addEventListener('input', render);
+        refreshBtn.addEventListener('click', render);
+        render();
+    }
+
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'slashie',
         helpString: 'Open Slashie command list panel.',
@@ -546,21 +838,20 @@ export function registerBasicCommands() {
     }));
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'deletelocalStorage',
+        aliases: ['deletelocalstorage', 'localstorage'],
+        helpString: 'Open grouped browser localStorage viewer and cleaner.',
+        callback: () => {
+            openLocalStorageManagerPanel();
+            return '';
+        },
+    }));
+
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'deleteSlashielocalStorage',
         aliases: ['deleteslashielocalstorage'],
         helpString: 'Delete all Slashie data in browser localStorage and reset settings to defaults.',
-        callback: async () => {
-            const ctx = SillyTavern.getContext();
-            const message = '저장된 설정과 /hidden 핀 위치 등 Slashie의 localStorage 데이터를 모두 삭제하고 기본값으로 되돌릴까요?';
-            let confirmed = false;
-            if (ctx?.Popup?.show?.confirm) {
-                const res = await ctx.Popup.show.confirm('Slashie 로컬 스토리지 초기화', message);
-                confirmed = ctx.POPUP_RESULT ? res === ctx.POPUP_RESULT.AFFIRMATIVE : !!res;
-            } else {
-                confirmed = window.confirm(message);
-            }
-            if (!confirmed) return '';
-
+        callback: () => {
             resetSlashieLocalStorage();
             resetStickyUI();
             closeEditModePanel();
@@ -569,7 +860,7 @@ export function registerBasicCommands() {
             document.body.classList.remove('ws-dell-active', 'ws-dell-range');
             refreshEnhancedDeleteObserver();
             document.getElementById('ws-restore-panel')?._wsRender?.();
-            toastr.success('Slashie 로컬 스토리지를 초기화했습니다.', '', { timeOut: 3000 });
+            toastr.success('Slashie 로컬 스토리지를 즉시 초기화했습니다.', '', { timeOut: 2500 });
             return '';
         },
     }));

@@ -6,7 +6,7 @@ import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 
 import {
     wsSettings, saveWsSettings,
-    applyWsHlColor, applyWsHlCurColor, applyWsIndexColor,
+    applyWsHlColor, applyWsHlCurColor, applyWsQrBtnStyle,
     WS_DEFAULT_HL_POSITION_PERCENT, raiseToTop,
 } from './state.js';
 import { makeDraggable } from './panel-ui.js';
@@ -43,7 +43,7 @@ export function openEditModePanel() {
         return s;
     };
     const titleText = document.createElement('span');
-    titleText.textContent = '채팅검색';
+    titleText.textContent = '채팅 검색';
     titleText.style.cssText = 'font-size:10px;color:var(--ws-text2);opacity:0.6;letter-spacing:0.02em;white-space:nowrap;';
 
     const rightLine = mkHeaderLine();
@@ -97,6 +97,11 @@ export function openEditModePanel() {
     const translationChk = makeRow('번역문 우선');
     translationChk.checked = wsSettings.translationSearchEnabled;
     translationChk.addEventListener('change', () => { wsSettings.translationSearchEnabled = translationChk.checked; saveWsSettings(); });
+
+    const ctrlFChk = makeRow('Ctrl+F 단축키 사용');
+    ctrlFChk.parentElement.title = 'PC에서 Ctrl/Cmd+F 시 브라우저 기본 찾기 대신 /finds 채팅 검색을 엽니다';
+    ctrlFChk.checked = !!wsSettings.ctrlFChatSearch;
+    ctrlFChk.addEventListener('change', () => { wsSettings.ctrlFChatSearch = ctrlFChk.checked; saveWsSettings(); });
 
     // ─── 하이라이트 ─────────────────────────────────────────────────────────
     makeSectionDivider('하이라이트');
@@ -208,36 +213,6 @@ export function openEditModePanel() {
     stickyRow.appendChild(stickyColorInput); stickyRow.appendChild(stickyAlphaInput);
     body.appendChild(stickyRow);
 
-    // ─── 인덱스 노트 ────────────────────────────────────────────────────────
-    makeSectionDivider('인덱스 노트');
-    const indexRow = document.createElement('div');
-    indexRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
-    const indexFontColorInput = document.createElement('input'); indexFontColorInput.type = 'text';
-    indexFontColorInput.placeholder = '폰트 색상';
-    indexFontColorInput.value = wsSettings.indexFontColor || '';
-    indexFontColorInput.autocomplete = 'off'; indexFontColorInput.autocorrect = 'off'; indexFontColorInput.autocapitalize = 'off'; indexFontColorInput.spellcheck = false;
-    indexFontColorInput.style.cssText = 'flex:0 1 60px;min-width:0;box-sizing:border-box;padding:4px 6px;font-size:10.5px;color:var(--ws-text2);' +
-        'border:1px solid var(--ws-border);border-radius:6px;background:var(--ws-panel2);outline:none;';
-    const indexColorInput = document.createElement('input'); indexColorInput.type = 'color';
-    indexColorInput.value = wsSettings.indexRgb;
-    indexColorInput.style.cssText = 'width:26px;height:20px;padding:0;border:1px solid var(--ws-border);border-radius:4px;cursor:pointer;flex-shrink:0;';
-    const indexAlphaInput = document.createElement('input'); indexAlphaInput.type = 'range'; indexAlphaInput.min = '0'; indexAlphaInput.max = '100';
-    indexAlphaInput.value = String(wsSettings.indexAlpha);
-    indexAlphaInput.style.cssText = 'flex:1;min-width:40px;';
-    const onIndexColorChange = () => {
-        wsSettings.indexRgb = indexColorInput.value; wsSettings.indexAlpha = parseInt(indexAlphaInput.value, 10);
-        applyWsIndexColor(); saveWsSettings();
-    };
-    indexColorInput.addEventListener('input', onIndexColorChange);
-    indexAlphaInput.addEventListener('input', onIndexColorChange);
-    indexFontColorInput.addEventListener('input', () => {
-        const v = indexFontColorInput.value.trim();
-        if (v && !/^#[0-9a-fA-F]{6}$/.test(v)) return;
-        wsSettings.indexFontColor = v; applyWsIndexColor(); saveWsSettings();
-    });
-    indexRow.appendChild(indexColorInput); indexRow.appendChild(indexAlphaInput); indexRow.appendChild(indexFontColorInput);
-    body.appendChild(indexRow);
-
     // ─── 메시지 삭제 ────────────────────────────────────────────────────────
     makeSectionDivider('메시지 삭제');
     const delLbl = document.createElement('label'); delLbl.className = 'ws-label';
@@ -263,6 +238,50 @@ export function openEditModePanel() {
             document.body.classList.remove('ws-dell-active');
         }
     });
+
+    // ─── 빠른 답장 버튼 ──────────────────────────────────────────────────────
+    makeSectionDivider('빠른 답장 버튼');
+
+    const qrStyleRow = document.createElement('div');
+    qrStyleRow.className = 'ws-qr-style-row';
+    const qrOptions = [
+        { key: 'd', icon: 'fa-solid fa-folder-open',         title: '조약돌 모양 · 스니펫 원본 (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'c', icon: 'fa-solid fa-copy',                title: '쿠션 키캡 (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'b', icon: 'fa-solid fa-file-lines',          title: '심플 네모 (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'a', icon: 'fa-solid fa-pen-to-square',       title: '스티치 모양 (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'f', icon: 'fa-solid fa-wand-magic-sparkles', title: '에어캡 모양 (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'e', icon: 'fa-solid fa-bookmark',            title: '하트 모양 SVG (다시 클릭하면 기본 테마로 복원)' },
+        { key: 'g', icon: 'fa-solid fa-cookie-bite',         title: '쿠키 모양 (다시 클릭하면 기본 테마로 복원)' },
+    ];
+    const qrButtons = [];
+
+    function syncQrStyleButtons() {
+        for (const { key, el } of qrButtons) {
+            const active = wsSettings.qrBtnStyle === key;
+            el.classList.toggle('ws-qr-opt-active', active);
+            el.setAttribute('aria-pressed', String(active));
+        }
+    }
+
+    for (const opt of qrOptions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `ws-qr-opt-btn ws-qr-opt-${opt.key}`;
+        btn.dataset.qrStyle = opt.key;
+        btn.title = opt.title;
+        btn.setAttribute('aria-label', opt.title);
+        btn.innerHTML = `<i class="${opt.icon}"></i>`;
+        btn.addEventListener('click', () => {
+            wsSettings.qrBtnStyle = (wsSettings.qrBtnStyle === opt.key) ? '' : opt.key;
+            saveWsSettings();
+            applyWsQrBtnStyle();
+            syncQrStyleButtons();
+        });
+        qrButtons.push({ key: opt.key, el: btn });
+        qrStyleRow.appendChild(btn);
+    }
+    syncQrStyleButtons();
+    body.appendChild(qrStyleRow);
 
     document.body.appendChild(panel);
     raiseToTop(panel);

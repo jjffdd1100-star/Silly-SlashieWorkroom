@@ -11,9 +11,28 @@ import { parseRange } from './utils.js';
 import { openDifferenceReviewQueue } from './difference.js';
 
 // {{user}}/{{char}}는 전송 전 플레이스홀더로 보호했다가 응답 수신 후 복원.
+// JanitorAI 스타일 성별 대명사 매크로({{sub}}, {{obj}}, {{poss}} 등)는 FemPOV 기준으로 선치환.
 const FEMPOV_USER_PLACEHOLDER = '@@USERNAME@@';
 const FEMPOV_CHAR_PLACEHOLDER = '@@CHARNAME@@';
-const protectMacros = text => text
+const JANITOR_PRONOUN_MAP = {
+    sub: 'she',
+    obj: 'her',
+    poss: 'her',
+    poss_adj: 'her',
+    poss_pron: 'hers',
+    refl: 'herself',
+};
+const replaceJanitorPronounMacros = text => String(text ?? '').replace(
+    /\{\{\s*(sub|obj|poss_adj|poss_pron|poss|refl)\s*\}\}/gi,
+    (_, key) => {
+        const rep = JANITOR_PRONOUN_MAP[key.toLowerCase()];
+        if (!rep) return _;
+        return key[0] === key[0].toUpperCase() && key[0] !== key[0].toLowerCase()
+            ? rep[0].toUpperCase() + rep.slice(1)
+            : rep;
+    },
+);
+const protectMacros = text => replaceJanitorPronounMacros(text)
     .replace(/\{\{user\}\}/gi, FEMPOV_USER_PLACEHOLDER)
     .replace(/\{\{char\}\}/gi, FEMPOV_CHAR_PLACEHOLDER);
 const restoreMacros = text => text
@@ -23,7 +42,7 @@ const restoreMacros = text => text
 const FEMPOV_MACRO_NOTE = `Note: the placeholders ${FEMPOV_USER_PLACEHOLDER} and ${FEMPOV_CHAR_PLACEHOLDER} represent the user's name and the character's name respectively — treat each grammatically as a person's name, and copy them through unchanged wherever they appear.`;
 
 const FEMPOV_RULES = `Rules:
-- This conversion is for a female user. The text may contain gender-neutral pronouns (they/their/them) referring to the user — convert these to she/her/hers.
+- This conversion is for a female user. The text may contain gender-neutral pronouns (they/their/them) or Janitor-style pronoun macros ({{sub}}, {{obj}}, {{poss}}, {{refl}}) referring to the user — convert all of these to she/her/hers/herself.
 - Beyond pronouns, make only the minimal edits needed where the surrounding context or wording specifically depends on gender (e.g. gendered nouns, idioms). Do not rewrite or rephrase anything else.
 - If the text describes the character's sexual orientation as bisexual/pansexual (often written that way just to accommodate a player of any gender), and nothing else in the text strongly implies genuine attraction to multiple genders once converted to FemPOV, change that description to heterosexual instead. Leave it as-is if there's clear, independent evidence of actual bi/pansexuality.
 - Preserve all original formatting exactly, including line breaks, markdown, punctuation, and any {{double-curly-brace}} placeholders.`;
@@ -173,12 +192,13 @@ async function applyFempovAltGreeting(origin, greetingNum, newText) {
     return true;
 }
 
-function makeFempovTextareaReviewItem({ label, applyLabel, selector, cachedEl, origin, before, after }) {
+function makeFempovTextareaReviewItem({ label, applyLabel, selector, cachedEl, origin, before, after, promptSubject }) {
     return {
         label,
         applyLabel,
         before,
         after,
+        promptSubject,
         onApply: (finalText) => applyFempovTextareaField(selector, cachedEl, origin, label, finalText),
     };
 }
@@ -204,12 +224,42 @@ function fallbackFempovToSendInput(rawResult) {
     toastr.warning('결과를 입력창으로 전송합니다.', '', { timeOut: 4000 });
 }
 
-async function runFempovGenerate(ctx, systemPrompt, prompt, cmdName = '/fempov') {
+async function runFempovGenerate(ctx, systemPrompt, prompt, cmdName = '/fempov', profileChoice = null) {
     let result;
     try {
-        result = await ctx.generateRaw({ systemPrompt, prompt });
+        if (profileChoice?.mode === 'profile' && profileChoice.profileId) {
+            const cms = ctx.ConnectionManagerRequestService;
+            if (!cms || typeof cms.sendRequest !== 'function') {
+                toastr.error('ConnectionManagerRequestService를 사용할 수 없습니다.', '', { timeOut: 4000 });
+                return null;
+            }
+            if (typeof cms.isProfileSupported === 'function' && !cms.isProfileSupported(profileChoice.profile)) {
+                toastr.warning(`선택한 프로필(${profileChoice.profileName || profileChoice.profileId})은 현재 API를 바꾸지 않고 직접 호출하는 방식을 지원하지 않습니다.`, '', { timeOut: 4500 });
+                return null;
+            }
+            const messages = [
+                ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+                { role: 'user', content: prompt },
+            ];
+            const apiMap = ctx.CONNECT_API_MAP?.[profileChoice.profile?.api];
+            const payloadPrompt = (apiMap?.selected === 'textgenerationwebui' && typeof cms.constructPrompt === 'function')
+                ? cms.constructPrompt(messages, profileChoice.profileId)
+                : messages;
+            const maxTokens = profileChoice.profile?.preset
+                ? undefined
+                : (Number(ctx.chatCompletionSettings?.openai_max_tokens) || 4096);
+            const res = await cms.sendRequest(profileChoice.profileId, payloadPrompt, maxTokens, {
+                extractData: true,
+                includePreset: true,
+                includeInstruct: true,
+                stream: false,
+            });
+            result = typeof res === 'string' ? res : (res?.content ?? '');
+        } else {
+            result = await ctx.generateRaw({ systemPrompt, prompt });
+        }
     } catch (err) {
-        console.error(`[WS] ${cmdName} generateRaw failed:`, err);
+        console.error(`[WS] ${cmdName} generate failed:`, err);
         result = null;
     }
     if (!result || !result.trim()) {
@@ -240,86 +290,56 @@ async function confirmFempovSend(ctx) {
     return window.confirm('연결된 API 로 내용을 전송합니다.');
 }
 
-// 연결 프로필 선택 및 적용:
-// 1) Connection Manager extensionSettings / DOM(#connection_profiles) / /profile-list 에서 프로필 목록 추출
-// 2) 프로필이 존재하면 /buttons 로 [프로필 1, 2, ..., '취소'] 팝업을 띄워 선택받고 실제 /profile 전환 실행
+// 연결 프로필 선택 (전역 연결 프로필을 바꾸지 않고 요청 시점에만 직접 지정):
+// 1) Connection Manager extensionSettings 에서 저장된 프로필 객체 추출
+// 2) 프로필이 존재하면 /buttons 로 ['현재 연결 유지', 프로필 1, 2, ...] 팝업을 띄워 선택
 // 3) 프로필이 없으면 기존 confirmFempovSend(확인 팝업)으로 안전하게 폴백
-async function selectAndApplyConnectionProfile(ctx) {
-    let profiles = [];
+async function selectConnectionProfile(ctx) {
+    const KEEP_CURRENT_LABEL = '현재 연결 유지';
+    const rawProfiles = Array.isArray(ctx.extensionSettings?.connectionManager?.profiles)
+        ? ctx.extensionSettings.connectionManager.profiles
+        : [];
 
-    // 1) SillyTavern Connection Manager extension settings (camelCase: connectionManager)
-    const cm = ctx.extensionSettings?.connectionManager;
-    if (cm && Array.isArray(cm.profiles)) {
-        profiles.push(...cm.profiles.map(p => p?.name || p?.id).filter(Boolean));
+    const byName = new Map();
+    for (const p of rawProfiles) {
+        if (!p || !p.id) continue;
+        const label = String(p.name || p.id).trim();
+        if (!label || byName.has(label)) continue;
+        byName.set(label, p);
     }
-
-    // 2) DOM dropdown: #connection_profiles (ST Connection Manager UI)
-    const select = document.getElementById('connection_profiles')
-        || document.querySelector('select#connection_profiles, select[id*="connection_profile"]');
-    if (select && select.options) {
-        const selectProfiles = Array.from(select.options)
-            .map(o => (o.text || o.value || '').trim())
-            .filter(v => v && v !== '<None>' && v !== 'default');
-        profiles.push(...selectProfiles);
-    }
-
-    // 3) /profile-list 슬래시 커맨드 fallback
-    if (!profiles.length && typeof ctx.executeSlashCommandsWithOptions === 'function') {
-        try {
-            const listRes = await ctx.executeSlashCommandsWithOptions('/profile-list');
-            const listRaw = Array.isArray(listRes) ? listRes : (listRes?.pipe ?? listRes);
-            if (listRaw) {
-                const parsed = typeof listRaw === 'string' ? (listRaw.trim() ? JSON.parse(listRaw) : []) : listRaw;
-                if (Array.isArray(parsed)) profiles.push(...parsed.filter(Boolean));
-            }
-        } catch { }
-    }
-
-    profiles = Array.from(new Set(profiles)).filter(Boolean);
+    const profileNames = Array.from(byName.keys());
 
     // 연결 프로필 목록이 없으면 기존 전송 확인 팝업으로 안전하게 폴백
-    if (!profiles.length || typeof ctx.executeSlashCommandsWithOptions !== 'function') {
-        return await confirmFempovSend(ctx);
+    if (!profileNames.length || typeof ctx.executeSlashCommandsWithOptions !== 'function') {
+        const ok = await confirmFempovSend(ctx);
+        return { cancelled: !ok, mode: 'current' };
     }
 
     try {
-        // SillyTavern 공식 /buttons: labels=[...] 형식
-        const labelsStr = JSON.stringify(profiles);
-        const choice = await ctx.executeSlashCommandsWithOptions(`/buttons labels=${labelsStr} "연결 프로필을 선택하세요"`);
-        // executeSlashCommandsWithOptions returns SlashCommandClosureResult object; the clicked button label is in .pipe
+        const labelsStr = JSON.stringify([KEEP_CURRENT_LABEL, ...profileNames]);
+        const choice = await ctx.executeSlashCommandsWithOptions(`/buttons labels=${labelsStr} "사용할 API 프로필을 선택하세요 (현재 프로필은 변경되지 않음)"`);
         const raw = (choice && typeof choice === 'object') ? (choice.pipe ?? '') : choice;
         const chosen = String(raw ?? '').trim();
         if (!chosen || chosen === '취소' || chosen === 'cancel') {
-            return false;
+            return { cancelled: true, mode: 'current' };
         }
-
-        // 선택한 프로필로 실제 전환 (/profile await=true "<chosen>") — named arg는 unnamed arg 앞에 와야 함
-        let switchedByCmd = false;
-        if (typeof ctx.executeSlashCommandsWithOptions === 'function') {
-            try {
-                const escapedChosen = String(chosen).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-                await ctx.executeSlashCommandsWithOptions(`/profile await=true "${escapedChosen}"`);
-                switchedByCmd = true;
-            } catch (switchErr) {
-                console.warn('[WS] /profile slash command fallback:', switchErr);
-            }
+        if (chosen === KEEP_CURRENT_LABEL) {
+            return { cancelled: false, mode: 'current' };
         }
-
-        if (select) {
-            const opt = Array.from(select.options).find(o => (o.text || o.value) === chosen);
-            const curOpt = select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
-            const curName = curOpt ? (curOpt.text || curOpt.value) : '';
-            if (opt && (!switchedByCmd || (curName !== chosen && select.value !== opt.value))) {
-                select.value = opt.value;
-                select.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+        const matched = byName.get(chosen) || rawProfiles.find(p => p && (p.id === chosen || p.name === chosen));
+        if (!matched) {
+            return { cancelled: true, mode: 'current' };
         }
-
-        await new Promise(r => setTimeout(r, 150));
-        return true;
+        return {
+            cancelled: false,
+            mode: 'profile',
+            profileId: matched.id,
+            profileName: matched.name || chosen,
+            profile: matched,
+        };
     } catch (err) {
         console.warn('[WS] profile selection aborted or failed:', err);
-        return false;
+        return { cancelled: true, mode: 'current' };
     }
 }
 
@@ -447,7 +467,8 @@ function registerFempovCommand() {
             }
 
             const origin = captureFempovTargetOrigin(ctx);
-            if (!(await selectAndApplyConnectionProfile(ctx))) return '';
+            const profileChoice = await selectConnectionProfile(ctx);
+            if (profileChoice.cancelled) return '';
 
             const buildReviewItem = (entry, afterText) => entry.kind === 'alt'
                 ? makeFempovAltReviewItem({ n: entry.n, before: entry.text, after: afterText, origin })
@@ -467,6 +488,8 @@ function registerFempovCommand() {
                     ctx,
                     buildFempovSingleSystemPrompt(entry.promptSubject),
                     protectMacros(entry.text),
+                    '/fempov',
+                    profileChoice,
                 );
                 if (!result) return '';
                 openDifferenceReviewQueue([buildReviewItem(entry, restoreMacros(result.trim()))], { titlePrefix: 'FemPOV 결과 검토' });
@@ -475,7 +498,7 @@ function registerFempovCommand() {
 
             const markers = entries.map(e => e.marker);
             const systemPrompt = buildFempovCombinedSystemPrompt(markers);
-            const result = await runFempovGenerate(ctx, systemPrompt, buildFempovSections(entries));
+            const result = await runFempovGenerate(ctx, systemPrompt, buildFempovSections(entries), '/fempov', profileChoice);
             if (!result) return '';
 
             const parsed = parseFempovSections(result, markers);
@@ -506,6 +529,9 @@ function registerFempovCommand() {
 // /quickau [desc|grt|both] {string} (대상 생략 시 기본값 desc, 변경 내용 생략 시 입력 팝업)
 const QUICKAU_MARKER_REQUEST = '===QUICKAU_CHANGE_REQUEST===';
 const QUICKAU_MARKER_SOURCE = '===QUICKAU_SOURCE_TEXT===';
+const QUICKAU_MARKER_ORIG_REQUEST = '===QUICKAU_ORIGINAL_REQUEST===';
+const QUICKAU_MARKER_FOLLOWUP = '===QUICKAU_FOLLOWUP_REQUEST===';
+const QUICKAU_MARKER_CURRENT = '===QUICKAU_CURRENT_SHEET===';
 const QUICKAU_SECTION_DESC = '===QUICKAU_DESCRIPTION===';
 const QUICKAU_SECTION_MSG = '===QUICKAU_FIRST_MESSAGE===';
 
@@ -596,6 +622,50 @@ ${QUICKAU_RULES}
 - Reproduce the exact same section marker line(s) in your output (${markerList}), each immediately followed by that section's rewritten text and nothing else. Do NOT echo ${QUICKAU_MARKER_REQUEST} or add extra commentary.`;
 }
 
+function buildQuickAuRefineSystemPrompt(promptSubject) {
+    return `You will be given the original AU/adaptation request (${QUICKAU_MARKER_ORIG_REQUEST}), a follow-up refinement request (${QUICKAU_MARKER_FOLLOWUP}), and the current ${promptSubject} (${QUICKAU_MARKER_CURRENT}) which may already include the user's manual edits. Revise ${QUICKAU_MARKER_CURRENT} to fulfill the follow-up request while staying consistent with the original intent and preserving unaffected parts of the user's current text.
+
+${FEMPOV_MACRO_NOTE}
+
+${QUICKAU_RULES}
+- Treat ${QUICKAU_MARKER_CURRENT} as the authoritative base text and preserve user edits unless the follow-up request asks to change them.
+- Output ONLY the updated text itself. Do NOT output section markers (${QUICKAU_MARKER_ORIG_REQUEST}, ${QUICKAU_MARKER_FOLLOWUP}, ${QUICKAU_MARKER_CURRENT}), explanations, notes, or surrounding quotation marks.`;
+}
+
+function openQuickAuReview(reviewItems, initialInstruction, ctx, profileChoice) {
+    openDifferenceReviewQueue(reviewItems, {
+        titlePrefix: 'QuickAU 결과 검토',
+        requestInfo: {
+            initial: initialInstruction,
+            history: [{ round: 1, text: initialInstruction }],
+        },
+        onRefine: async ({ item, currentText, initialRequest, history, extraInstruction }) => {
+            const priorFollowups = Array.isArray(history)
+                ? history.slice(1).map(h => `- Round #${h.round}: ${protectMacros(h.text)}`).join('\n')
+                : '';
+            const followupSection = priorFollowups
+                ? `Previous follow-up requests:\n${priorFollowups}\n\nLatest follow-up request:\n${protectMacros(extraInstruction)}`
+                : protectMacros(extraInstruction);
+            const prompt = `${QUICKAU_MARKER_ORIG_REQUEST}\n${protectMacros(initialRequest)}\n\n`
+                + `${QUICKAU_MARKER_FOLLOWUP}\n${followupSection}\n\n`
+                + `${QUICKAU_MARKER_CURRENT}\n${protectMacros(currentText)}`;
+            const sysPrompt = buildQuickAuRefineSystemPrompt(item.promptSubject || 'character sheet');
+            const raw = await runFempovGenerate(ctx, sysPrompt, prompt, '/quickau', profileChoice);
+            if (!raw) return null;
+
+            let out = raw;
+            const curIdx = out.indexOf(QUICKAU_MARKER_CURRENT);
+            if (curIdx !== -1) out = out.slice(curIdx + QUICKAU_MARKER_CURRENT.length);
+            out = out.replace(/^\s*===QUICKAU_[A-Z_]+===\s*/i, '').trim();
+            if (!out) {
+                toastr.error('응답을 받지 못했습니다.', '', { timeOut: 4000 });
+                return null;
+            }
+            return restoreMacros(out);
+        },
+    });
+}
+
 function registerQuickAuCommand() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'quickau',
@@ -645,14 +715,15 @@ function registerQuickAuCommand() {
             const instruction = initialInstruction || await promptQuickAuInstruction(ctx, target);
             if (!instruction) return '';
 
-            if (!(await selectAndApplyConnectionProfile(ctx))) return '';
+            const profileChoice = await selectConnectionProfile(ctx);
+            if (profileChoice.cancelled) return '';
 
             const protectedReq = protectMacros(instruction);
             if (activeEntries.length === 1) {
                 const entry = activeEntries[0];
                 const systemPrompt = buildQuickAuSingleSystemPrompt(entry.meta.promptSubject);
                 const prompt = `${QUICKAU_MARKER_REQUEST}\n${protectedReq}\n\n${QUICKAU_MARKER_SOURCE}\n${protectMacros(entry.text)}`;
-                const result = await runFempovGenerate(ctx, systemPrompt, prompt, '/quickau');
+                const result = await runFempovGenerate(ctx, systemPrompt, prompt, '/quickau', profileChoice);
                 if (!result) return '';
 
                 let singleOut = result;
@@ -664,7 +735,7 @@ function registerQuickAuCommand() {
                     return '';
                 }
 
-                openDifferenceReviewQueue([makeFempovTextareaReviewItem({
+                openQuickAuReview([makeFempovTextareaReviewItem({
                     label: entry.meta.label,
                     applyLabel: entry.meta.applyLabel,
                     selector: entry.meta.selector,
@@ -672,7 +743,8 @@ function registerQuickAuCommand() {
                     origin,
                     before: entry.text,
                     after: restoreMacros(singleOut),
-                })], { titlePrefix: 'QuickAU 결과 검토' });
+                    promptSubject: entry.meta.promptSubject,
+                })], instruction, ctx, profileChoice);
                 return '';
             }
 
@@ -680,7 +752,7 @@ function registerQuickAuCommand() {
             const sectionsBody = buildFempovSections(activeEntries.map(e => ({ marker: e.meta.marker, text: e.text })));
             const prompt = `${QUICKAU_MARKER_REQUEST}\n${protectedReq}\n\n${sectionsBody}`;
             const systemPrompt = buildQuickAuCombinedSystemPrompt(markers);
-            const result = await runFempovGenerate(ctx, systemPrompt, prompt, '/quickau');
+            const result = await runFempovGenerate(ctx, systemPrompt, prompt, '/quickau', profileChoice);
             if (!result) return '';
 
             const parsed = parseFempovSections(result, markers);
@@ -701,6 +773,7 @@ function registerQuickAuCommand() {
                         origin,
                         before: entry.text,
                         after: restoreMacros(converted),
+                        promptSubject: entry.meta.promptSubject,
                     });
                 })
                 .filter(Boolean);
@@ -709,7 +782,7 @@ function registerQuickAuCommand() {
                 return '';
             }
 
-            openDifferenceReviewQueue(reviewItems, { titlePrefix: 'QuickAU 결과 검토' });
+            openQuickAuReview(reviewItems, instruction, ctx, profileChoice);
             return '';
         },
     }));

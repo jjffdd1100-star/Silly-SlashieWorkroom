@@ -36,17 +36,134 @@ export function parseChangeRangeInput(raw) {
     return result;
 }
 
-const _wsDOMParser = new DOMParser();
+let _wsDOMParser = typeof DOMParser !== 'undefined' ? new DOMParser() : null;
+
+function getDOMParser() {
+    if (!_wsDOMParser && typeof DOMParser !== 'undefined') _wsDOMParser = new DOMParser();
+    return _wsDOMParser;
+}
 
 export function stripText(html) {
     const c = String(html ?? '')
         .replace(/<style(\s[^>]*)?>[\s\S]*?<\/style>/gi, '')
         .replace(/<(?!(\/?[a-zA-Z][a-zA-Z0-9:-]*|!--[\s\S]*?--|!DOCTYPE)(?:\s[^>]*|\/?)>)/gi, '&lt;');
-    return _wsDOMParser.parseFromString(c, 'text/html').body.textContent || '';
+    const parser = getDOMParser();
+    return parser ? (parser.parseFromString(c, 'text/html').body.textContent || '') : c;
 }
 
 export function escapeHTML(str) {
     return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function normalizeSummaryText(str) {
+    return String(str ?? '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&#0*42;|&#x0*2a;|&ast;/gi, '*')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+const _DETAILS_TOKEN_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<!--[\s\S]*?-->|<details\b[^>]*>|<\/details>/gi;
+const _OUTER_COLLAPSE_OPEN_RE = /^\s*<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
+const _TRAILING_DETAILS_CLOSE_RE = /<\/details>\s*$/i;
+
+/**
+ * Check whether text is wrapped by Slashie's outer `<details><summary>...</summary>...</details>`.
+ * Tolerates `*`, `&#42;`, `&ast;` variants and legacy `<details>\n<summary>` spacing.
+ */
+export function isCollapsedText(html, summary = '') {
+    const str = String(html ?? '');
+    const openMatch = str.match(_OUTER_COLLAPSE_OPEN_RE);
+    if (!openMatch || !_TRAILING_DETAILS_CLOSE_RE.test(str)) return false;
+    if (!summary) return true;
+    return normalizeSummaryText(openMatch[1]) === normalizeSummaryText(summary);
+}
+
+/**
+ * Neutralize stray `</details>` tags and close unclosed `<details>` blocks outside code/comments
+ * so wrapping never splits open prematurely or stalls `/expand`.
+ */
+export function balanceInnerDetails(html) {
+    const str = String(html ?? '');
+    if (!/<\/?details\b/i.test(str)) return str;
+
+    let out = '';
+    let lastIndex = 0;
+    let depth = 0;
+    _DETAILS_TOKEN_RE.lastIndex = 0;
+    let m;
+
+    while ((m = _DETAILS_TOKEN_RE.exec(str))) {
+        const token = m[0];
+        if (token.startsWith('`') || token.startsWith('~') || token.startsWith('<!--')) continue;
+
+        if (/^<details\b/i.test(token)) {
+            depth++;
+        } else if (/^<\/details>/i.test(token)) {
+            if (depth > 0) {
+                depth--;
+            } else {
+                // Strip orphan closing tags at root so an outer wrapper cannot close early
+                out += str.slice(lastIndex, m.index);
+                lastIndex = m.index + token.length;
+            }
+        }
+    }
+
+    out += str.slice(lastIndex);
+    if (depth > 0) {
+        out = `${out.trimEnd()}${'\n</details>'.repeat(depth)}`;
+    }
+    return out;
+}
+
+/**
+ * Wrap message text in `<details><summary>...</summary>\n\n...\n\n</details>` without a newline
+ * between `<details>` and `<summary>` (avoids Showdown `simpleLineBreaks` `<br>` corruption).
+ */
+export function wrapCollapsedText(html, summary) {
+    const str = String(html ?? '');
+    if (isCollapsedText(str, summary)) return str;
+    const balancedBody = balanceInnerDetails(str).trim();
+    return `<details><summary>${summary}</summary>\n\n${balancedBody}\n\n</details>`;
+}
+
+/**
+ * Unwrap only the outer Slashie `<details>` wrapper while keeping any inner `<details>` blocks intact.
+ */
+export function unwrapCollapsedText(html, summary = '') {
+    const str = String(html ?? '');
+    if (!isCollapsedText(str, summary)) return str;
+
+    const openMatch = str.match(_OUTER_COLLAPSE_OPEN_RE);
+    const bodyStart = openMatch[0].length;
+    const closeMatch = str.match(_TRAILING_DETAILS_CLOSE_RE);
+    if (!closeMatch) return str;
+
+    // Verify whether balanced depth closes cleanly at the trailing `</details>`
+    let depth = 1;
+    let balancedCloseIdx = -1;
+    _DETAILS_TOKEN_RE.lastIndex = bodyStart;
+    let m;
+    while ((m = _DETAILS_TOKEN_RE.exec(str))) {
+        const token = m[0];
+        if (token.startsWith('`') || token.startsWith('~') || token.startsWith('<!--')) continue;
+        if (/^<details\b/i.test(token)) depth++;
+        else if (/^<\/details>/i.test(token)) {
+            depth--;
+            if (depth === 0) {
+                balancedCloseIdx = m.index;
+                break;
+            }
+        }
+    }
+
+    const trailingCloseIdx = closeMatch.index;
+    const closeIdx = (balancedCloseIdx !== -1 && str.slice(balancedCloseIdx).match(_TRAILING_DETAILS_CLOSE_RE)?.index === 0)
+        ? balancedCloseIdx
+        : trailingCloseIdx;
+
+    return str.slice(bodyStart, closeIdx).trim();
 }
 
 export function expandDetails(html) {

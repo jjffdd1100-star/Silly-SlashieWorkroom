@@ -48,11 +48,15 @@ function rangeLimitRow() {
 }
 
 // ─── /finds ───────────────────────────────────────────────────────────────
-function openFindKeywordPanel(useTranslation = wsSettings.translationSearchEnabled) {
+function openFindKeywordPanel(useTranslation = wsSettings.translationSearchEnabled, initialKeyword = '') {
     if (!resolvePanelOpenAttempt('find')) return;
     const PANEL_ID = 'ws-find-panel';
     const panel = createPanel(PANEL_ID), body = getPanelBody(panel);
-    const input = inputBox('찾을 단어를 입력하세요'); body.appendChild(input);
+    const input = inputBox('찾을 단어를 입력하세요');
+    if (typeof initialKeyword === 'string' && initialKeyword.trim()) {
+        input.value = initialKeyword.trim();
+    }
+    body.appendChild(input);
     const opts = searchOptions(); body.appendChild(opts.el);
     const rangeUI = rangeLimitRow();
     const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;justify-content:space-between;align-items:center;';
@@ -65,7 +69,7 @@ function openFindKeywordPanel(useTranslation = wsSettings.translationSearchEnabl
         runFind(kw, opts.getCaseSensitive(), opts.getIgnoreSpace(), opts.getWholeWord(), opts.getIgnoreTags(), center, range.idxs, useTranslation);
     };
     row.appendChild(btn('찾기', doFind, 'ws-btn-accent'));
-    body.appendChild(row); setTimeout(() => input.focus(), 50);
+    body.appendChild(row); setTimeout(() => { input.focus(); if (input.value) input.select?.(); }, 50);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') doFind(); });
 }
 
@@ -390,4 +394,48 @@ export function registerFindsChangeCommands() {
             closePanel('ws-change-panel');
         });
     }
+
+    if (window._wsCtrlFKeydown) {
+        document.removeEventListener('keydown', window._wsCtrlFKeydown);
+    }
+    window._wsCtrlFKeydown = (e) => {
+        if (!wsSettings.ctrlFChatSearch) return;
+        if (e.defaultPrevented) return;
+        if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return;
+        if (!document.getElementById('chat')) return;
+
+        // Blocking overlays/dialogs take precedence
+        if (document.querySelector('dialog[open]')) return;
+        for (const ov of document.querySelectorAll('.scp-modal-overlay, .scp-dialog-overlay.visible')) {
+            if (ov.classList.contains('visible') || (ov.style.display && ov.style.display !== 'none')) return;
+        }
+
+        e.preventDefault();
+
+        const existing = document.getElementById('ws-find-panel');
+        if (existing) {
+            const existingInput = existing.querySelector('.ws-input');
+            if (existingInput instanceof HTMLInputElement) {
+                existingInput.focus();
+                existingInput.select();
+                return;
+            }
+            forceClosePanel('find');
+        }
+
+        let liveChatSel = '';
+        try {
+            const sel = window.getSelection();
+            const txt = sel?.toString()?.trim() || '';
+            if (txt && !sel.isCollapsed && sel.rangeCount > 0 && !txt.includes('\n') && txt.length <= 120) {
+                const anc = sel.getRangeAt(0).commonAncestorContainer;
+                if (document.getElementById('chat')?.contains(anc)) {
+                    liveChatSel = txt;
+                }
+            }
+        } catch {}
+
+        openFindKeywordPanel(wsSettings.translationSearchEnabled, liveChatSel);
+    };
+    document.addEventListener('keydown', window._wsCtrlFKeydown);
 }

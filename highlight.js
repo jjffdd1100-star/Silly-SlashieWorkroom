@@ -21,7 +21,7 @@ export function clearDOMHighlights() {
 
 // surroundContents 실패 시 extractContents + insertNode로 폴백
 export function safeHighlight(range, mark) {
-    try { range.surroundContents(mark); return true; } catch {}
+    try { range.surroundContents(mark); return true; } catch { }
     try {
         const content = range.extractContents();
         mark.appendChild(content);
@@ -33,10 +33,10 @@ export function safeHighlight(range, mark) {
 function _markMesEl(mesEl, re_pattern, re_flags, msgMatches, currentIdx) {
     if (mesEl.querySelector('mark[data-ws-g]:not([data-ws-qr])')) return;
     const walker = document.createTreeWalker(mesEl, NodeFilter.SHOW_TEXT, {
-        acceptNode: n => ['SCRIPT','STYLE'].includes(n.parentElement?.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        acceptNode: n => ['SCRIPT', 'STYLE'].includes(n.parentElement?.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     const bounds = []; let node, pos = 0;
-    while ((node = walker.nextNode())) { bounds.push({ node, start:pos, end:pos+node.textContent.length }); pos += node.textContent.length; }
+    while ((node = walker.nextNode())) { bounds.push({ node, start: pos, end: pos + node.textContent.length }); pos += node.textContent.length; }
     if (!bounds.length) return;
     const full = bounds.map(b => b.node.textContent).join('');
     const re = new RegExp(re_pattern, re_flags); const found = []; let m;
@@ -49,7 +49,7 @@ function _markMesEl(mesEl, re_pattern, re_flags, msgMatches, currentIdx) {
     for (let fi = found.length - 1; fi >= 0; fi--) {
         const { start, end } = found[fi];
         const sb = bounds.find(b => b.start <= start && b.end > start);
-        const eb = bounds.find(b => b.start < end   && b.end >= end);
+        const eb = bounds.find(b => b.start < end && b.end >= end);
         if (!sb || sb !== eb) continue;
         const ls = start - sb.start, le = end - sb.start;
         const mark = document.createElement('mark');

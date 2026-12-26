@@ -21,23 +21,48 @@ export function getViewportBounds() {
     };
 }
 
+function getSafeTopMin(vp) {
+    let minTop = vp.top + 10;
+    if (typeof document === 'undefined') return minTop;
+    const selectors = ['#top-bar', '#top-settings-holder', '#extensionTopBar'];
+    for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        try {
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.height > 0 && rect.height <= 96 && rect.top <= vp.top + 20) {
+                minTop = Math.max(minTop, Math.ceil(rect.bottom) + 6);
+            }
+        } catch { }
+    }
+    const maxSafe = vp.top + Math.max(10, Math.floor(vp.height * 0.28));
+    return Math.min(minTop, maxSafe);
+}
+
 function clampPanelToViewport(panel) {
     if (!panel?.isConnected) return;
     const vp = getViewportBounds();
+    const minTop = getSafeTopMin(vp);
     const availW = Math.max(220, Math.floor(vp.width - 12));
-    const availH = Math.max(160, Math.floor(vp.height - 20));
+    const availH = Math.max(140, Math.floor(vp.top + vp.height - minTop - 10));
     panel.style.maxWidth = `${availW}px`;
     panel.style.maxHeight = `${availH}px`;
 
     const pw = panel.offsetWidth || Math.min(400, availW);
-    const ph = panel.offsetHeight || Math.min(200, availH);
+    const ph = Math.min(panel.offsetHeight || Math.min(200, availH), availH);
     const rect = panel.getBoundingClientRect();
-    let left = Number.isFinite(parseFloat(panel.style.left)) ? parseFloat(panel.style.left) : rect.left;
-    let top = Number.isFinite(parseFloat(panel.style.top)) ? parseFloat(panel.style.top) : rect.top;
+    const pref = panel._wsPreferredPos;
+    let left = (pref && Number.isFinite(pref.left))
+        ? pref.left
+        : (Number.isFinite(parseFloat(panel.style.left)) ? parseFloat(panel.style.left) : rect.left);
+    let top = (pref && Number.isFinite(pref.top))
+        ? pref.top
+        : (Number.isFinite(parseFloat(panel.style.top)) ? parseFloat(panel.style.top) : rect.top);
 
     const minLeft = vp.left + 6;
     const maxLeft = Math.max(minLeft, vp.left + vp.width - pw - 6);
-    const minTop = vp.top + 10;
     const maxTop = Math.max(minTop, vp.top + vp.height - ph - 10);
 
     left = Math.max(minLeft, Math.min(left, maxLeft));
@@ -49,30 +74,33 @@ function clampPanelToViewport(panel) {
 function positionPanelInViewport(panel, posCenter = null) {
     if (!panel?.isConnected) return;
     const vp = getViewportBounds();
+    const minTop = getSafeTopMin(vp);
     const availW = Math.max(220, Math.floor(vp.width - 12));
-    const availH = Math.max(160, Math.floor(vp.height - 20));
+    const availH = Math.max(140, Math.floor(vp.top + vp.height - minTop - 10));
     panel.style.maxWidth = `${availW}px`;
     panel.style.maxHeight = `${availH}px`;
 
     const pw = panel.offsetWidth || Math.min(400, availW);
-    const ph = panel.offsetHeight || Math.min(200, availH);
+    const ph = Math.min(panel.offsetHeight || Math.min(200, availH), availH);
     let left, top;
     if (posCenter) {
         left = posCenter.cx - pw / 2;
         top = posCenter.cy - ph / 2;
     } else {
         left = vp.left + (vp.width - pw) / 2;
-        const lift = Math.min(20, Math.max(0, (vp.height - ph) * 0.08));
-        top = vp.top + (vp.height - ph) / 2 - lift;
+        const lift = Math.min(20, Math.max(0, (availH - ph) * 0.08));
+        top = minTop + (availH - ph) / 2 - lift;
     }
     const minLeft = vp.left + 6;
     const maxLeft = Math.max(minLeft, vp.left + vp.width - pw - 6);
-    const minTop = vp.top + 10;
     const maxTop = Math.max(minTop, vp.top + vp.height - ph - 10);
     left = Math.max(minLeft, Math.min(left, maxLeft));
     top = Math.max(minTop, Math.min(top, maxTop));
-    panel.style.left = `${Math.round(left)}px`;
-    panel.style.top = `${Math.round(top)}px`;
+    const finalLeft = Math.round(left);
+    const finalTop = Math.round(top);
+    panel.style.left = `${finalLeft}px`;
+    panel.style.top = `${finalTop}px`;
+    panel._wsPreferredPos = { left: finalLeft, top: finalTop };
 }
 
 export function makeDraggable(panel, handle) {
@@ -84,7 +112,7 @@ export function makeDraggable(panel, handle) {
         drag = { sx: e.clientX, sy: e.clientY, ol: r.left, ot: r.top, pid: e.pointerId, moved: false };
         panel.style.left = `${r.left}px`; panel.style.top = `${r.top}px`;
         handle.style.cursor = 'grabbing';
-        try { handle.setPointerCapture(e.pointerId); } catch {}
+        try { handle.setPointerCapture(e.pointerId); } catch { }
         e.preventDefault();
     });
     handle.addEventListener('pointermove', e => {
@@ -96,7 +124,7 @@ export function makeDraggable(panel, handle) {
         }
         const vp = getViewportBounds();
         const pw = panel.offsetWidth || 200;
-        const minTop = vp.top + 4;
+        const minTop = getSafeTopMin(vp);
         const maxTop = Math.max(minTop, vp.top + vp.height - 36);
         const minLeft = vp.left - pw + 60;
         const maxLeft = vp.left + vp.width - 60;
@@ -106,7 +134,11 @@ export function makeDraggable(panel, handle) {
     const endDrag = (e) => {
         if (!drag || (e && e.pointerId !== drag.pid)) return;
         if (drag.pid !== undefined) {
-            try { if (handle.hasPointerCapture?.(drag.pid)) handle.releasePointerCapture(drag.pid); } catch {}
+            try { if (handle.hasPointerCapture?.(drag.pid)) handle.releasePointerCapture(drag.pid); } catch { }
+        }
+        if (drag.moved) {
+            const r = panel.getBoundingClientRect();
+            panel._wsPreferredPos = { left: Math.round(r.left), top: Math.round(r.top) };
         }
         drag = null;
         handle.style.cursor = 'grab';

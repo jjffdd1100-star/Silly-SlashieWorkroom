@@ -198,7 +198,7 @@ function pushUndoSnapshot(snapshot, isDuplicateFn = null) {
 }
 
 // ── 텍스트 수정 스냅샷 기록 ──────────────────────────────────────────────────
-function recordUndoSnapshot({ mesId, beforeText, afterText, isTranslation = false, name = '', isUser = false, swipeId = undefined }) {
+function recordUndoSnapshot({ mesId, beforeText, afterText, isTranslation = false, name = '', isUser = false, swipeId = undefined, swipeCount = undefined }) {
     if (getMaxUndoSlots() === 0) return;
 
     // 변경 없음 필터링
@@ -206,6 +206,9 @@ function recordUndoSnapshot({ mesId, beforeText, afterText, isTranslation = fals
 
     const ctx = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext?.() : null;
     const chatId = ctx?.chatId || ctx?.characterId || 'default';
+    const resolvedSwipeCount = typeof swipeCount === 'number'
+        ? swipeCount
+        : (Array.isArray(ctx?.chat?.[Number(mesId)]?.swipes) ? ctx.chat[Number(mesId)].swipes.length : 0);
     const now = Date.now();
 
     const snapshot = {
@@ -218,6 +221,7 @@ function recordUndoSnapshot({ mesId, beforeText, afterText, isTranslation = fals
         isUser: !!isUser,
         isTranslation: !!isTranslation,
         swipeId: typeof swipeId === 'number' ? swipeId : undefined,
+        swipeCount: resolvedSwipeCount,
         beforeText: String(beforeText ?? ''),
         afterText: String(afterText ?? ''),
     };
@@ -659,6 +663,10 @@ export async function openRestoreViewerPanel() {
         list.className = 'ws-thin-scroll';
         list.style.cssText = 'max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;';
 
+        const viewerCtx = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext?.() : null;
+        const currentChatId = viewerCtx?.chatId || viewerCtx?.characterId || 'default';
+        const liveChat = getChat();
+
         _undoHistory.forEach((item) => {
             const card = document.createElement('div');
             card.style.cssText = 'padding:10px 12px;border-radius:8px;background:var(--ws-panel2);border:1px solid var(--ws-border);display:flex;flex-direction:column;gap:8px;';
@@ -667,7 +675,12 @@ export async function openRestoreViewerPanel() {
             header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--ws-text2);';
 
             const dateStr = new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            const swipeLabel = typeof item.swipeId === 'number' ? ` <span style="opacity:0.7;">(S#${item.swipeId + 1})</span>` : '';
+            const liveMsg = (!item.chatId || item.chatId === currentChatId) ? liveChat?.[item.mesId] : null;
+            const liveCount = Array.isArray(liveMsg?.swipes) ? liveMsg.swipes.length : 0;
+            const totalSwipes = Math.max(typeof item.swipeCount === 'number' ? item.swipeCount : 0, liveCount);
+            const swipeLabel = (typeof item.swipeId === 'number' && totalSwipes >= 2)
+                ? ` <span style="opacity:0.7;">(${item.swipeId + 1}/${totalSwipes})</span>`
+                : '';
 
             if (item.type === 'deleted_message') {
                 header.innerHTML = `<span style="font-weight:600;color:var(--ws-text);"><i class="fa-solid fa-trash-can" style="margin-right:4px;color:#c62828;"></i>#${item.mesId} ${escapeHTML(item.name)} <span style="color:#c62828;font-size:10.5px;font-weight:600;">(삭제)</span></span>` +
@@ -860,6 +873,7 @@ export function initRestoreWatcher() {
                     name: msg?.name,
                     isUser: !!msg?.is_user,
                     swipeId: msg?.swipe_id,
+                    swipeCount: Array.isArray(msg?.swipes) ? msg.swipes.length : 0,
                 });
                 _chatBaseline.set(mesId, afterText);
                 _editingInitialText.set(mesId, afterText);
@@ -892,6 +906,7 @@ export function initRestoreWatcher() {
                         name: msg?.name,
                         isUser: !!msg?.is_user,
                         swipeId: msg?.swipe_id,
+                        swipeCount: Array.isArray(msg?.swipes) ? msg.swipes.length : 0,
                     });
                     _chatBaseline.set(mesId, afterText);
                     _editingInitialText.set(mesId, afterText);
@@ -929,6 +944,7 @@ export function initRestoreWatcher() {
                     name: msg?.name,
                     isUser: !!msg?.is_user,
                     swipeId: msg?.swipe_id,
+                    swipeCount: Array.isArray(msg?.swipes) ? msg.swipes.length : 0,
                 });
             }
 

@@ -9,8 +9,9 @@ import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.j
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 import { createPanel, getPanelBody, closePanel, getViewportBounds } from './panel-ui.js';
-import { raiseToTop, getChat, editMessage } from './state.js';
+import { raiseToTopHigh, getChat, editMessage } from './state.js';
 import { escapeHTML } from './utils.js';
+import { createMessageEnumProvider } from './slash-autocomplete.js';
 
 const PANEL_ID = 'ws-diff-panel';
 const MIN_PANEL_W = 460;
@@ -376,10 +377,20 @@ export function openDifferenceReviewQueue(items, options = {}) {
     };
 
     _reviewSession = {
+        mode: 'review',
         items: validItems,
         index: 0,
         appliedCount: 0,
         titlePrefix: options.titlePrefix || '결과 검토',
+        requestInfo: options.requestInfo ? {
+            initial: String(options.requestInfo.initial ?? ''),
+            history: Array.isArray(options.requestInfo.history)
+                ? options.requestInfo.history.map(h => ({ ...h }))
+                : [],
+        } : null,
+        requestOpen: false,
+        refineOpen: false,
+        onRefine: typeof options.onRefine === 'function' ? options.onRefine : null,
         busy: false,
         lastToast: null,
     };
@@ -395,8 +406,54 @@ export function openDifferenceReviewQueue(items, options = {}) {
     showDifferencePanelUI();
 }
 
+export function openDifferenceChoicePanel(options = {}) {
+    closePanel(PANEL_ID);
+    if (_reviewSession) endReviewSession();
+
+    _savedManualDiffState = {
+        textA: _diffState.textA,
+        textB: _diffState.textB,
+        lockedA: _diffState.lockedA,
+        lockedB: _diffState.lockedB,
+        targetA: _diffState.targetA,
+        targetB: _diffState.targetB,
+    };
+
+    _reviewSession = {
+        mode: 'choose',
+        items: [{
+            label: options.label || '텍스트박스',
+            before: options.textA ?? '',
+            after: options.textB ?? '',
+            labelA: options.labelA || '저장 데이터',
+            labelB: options.labelB || '현재 데이터',
+            applyALabel: options.applyALabel || '저장 데이터 적용',
+            applyBLabel: options.applyBLabel || '현재 데이터 적용',
+            onApply: options.onApply,
+            onDeleteSaved: options.onDeleteSaved,
+            onKeepSaved: options.onKeepSaved,
+        }],
+        index: 0,
+        appliedCount: 0,
+        appliedSide: null,
+        exitPrompt: null,
+        titlePrefix: options.titlePrefix || '데이터 선택 비교',
+        busy: false,
+        lastToast: null,
+    };
+
+    _diffState.textA = options.textA ?? '';
+    _diffState.textB = options.textB ?? '';
+    _diffState.lockedA = true;
+    _diffState.lockedB = true;
+    _diffState.targetA = null;
+    _diffState.targetB = null;
+
+    showDifferencePanelUI();
+}
+
 function showDifferencePanelUI() {
-    const panel = createPanel(PANEL_ID);
+    const panel = createPanel(PANEL_ID, null, null, true);
     if (_reviewSession) {
         const sessionRef = _reviewSession;
         const prevRemove = panel.remove?.bind(panel);
@@ -466,8 +523,15 @@ function showDifferencePanelUI() {
             if (_reviewSession) {
                 const curItem = _reviewSession.items[_reviewSession.index];
                 if (!curItem) return;
-                _diffState.textB = curItem.after ?? '';
-                _diffState.lockedB = true;
+                if (_reviewSession.mode === 'choose') {
+                    _diffState.textA = curItem.before ?? '';
+                    _diffState.textB = curItem.after ?? '';
+                    _diffState.lockedA = true;
+                    _diffState.lockedB = true;
+                } else {
+                    _diffState.textB = curItem.after ?? '';
+                    _diffState.lockedB = true;
+                }
                 renderAll();
                 return;
             }
@@ -486,7 +550,17 @@ function showDifferencePanelUI() {
         closeX.addEventListener('pointerenter', () => { closeX.style.background = 'rgba(0,0,0,0.06)'; });
         closeX.addEventListener('pointerleave', () => { closeX.style.background = 'transparent'; });
         closeX.addEventListener('pointerdown', e => e.stopPropagation());
-        closeX.addEventListener('click', () => {
+        closeX.addEventListener('click', async () => {
+            if (_reviewSession?.mode === 'choose') {
+                if (!_reviewSession.exitPrompt) {
+                    _reviewSession.exitPrompt = 'closing';
+                    renderReviewFooter();
+                    return;
+                }
+                try { await _reviewSession.items[0]?.onKeepSaved?.(); } catch { }
+                closePanel(PANEL_ID);
+                return;
+            }
             if (_reviewSession && _reviewSession.appliedCount > 0 && _reviewSession.items.length > 1) {
                 const count = _reviewSession.appliedCount;
                 clearLastReviewToast(_reviewSession);
@@ -519,6 +593,62 @@ function showDifferencePanelUI() {
     statusBar.appendChild(viewControls);
     body.appendChild(statusBar);
 
+    // ─── 요청 내용 다시 보기 드로어 (검토 모드 + requestInfo 있을 때) ─────────
+    const requestDrawer = document.createElement('div');
+    requestDrawer.className = 'ws-diff-request-drawer';
+    const requestHead = document.createElement('div');
+    requestHead.className = 'ws-diff-drawer-head';
+    const requestTitle = document.createElement('span');
+    requestTitle.innerHTML = '<i class="fa-solid fa-scroll" style="margin-right:5px;color:#f59e0b;"></i>요청 내역';
+    const requestHeadBtns = document.createElement('div');
+    requestHeadBtns.style.cssText = 'display:flex;align-items:center;gap:4px;';
+    const requestCopyBtn = document.createElement('button');
+    requestCopyBtn.type = 'button';
+    requestCopyBtn.className = 'ws-btn';
+    requestCopyBtn.style.cssText = 'padding:2px 8px;font-size:11px;height:22px;';
+    requestCopyBtn.innerHTML = '<i class="fa-regular fa-copy" style="margin-right:4px;"></i>복사';
+    const requestCloseBtn = document.createElement('button');
+    requestCloseBtn.type = 'button';
+    requestCloseBtn.className = 'ws-btn';
+    requestCloseBtn.style.cssText = 'padding:2px 7px;font-size:11px;height:22px;';
+    requestCloseBtn.textContent = '✕';
+    requestHeadBtns.appendChild(requestCopyBtn);
+    requestHeadBtns.appendChild(requestCloseBtn);
+    requestHead.appendChild(requestTitle);
+    requestHead.appendChild(requestHeadBtns);
+    const requestBody = document.createElement('div');
+    requestBody.className = 'ws-diff-drawer-body ws-thin-scroll';
+    requestDrawer.appendChild(requestHead);
+    requestDrawer.appendChild(requestBody);
+    body.appendChild(requestDrawer);
+
+    requestCloseBtn.addEventListener('click', () => {
+        if (!_reviewSession) return;
+        _reviewSession.requestOpen = false;
+        renderRequestDrawer();
+        renderHeader();
+    });
+    requestCopyBtn.addEventListener('click', async () => {
+        const text = _reviewSession?.requestInfo?.initial || '';
+        if (!text) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.cssText = 'position:fixed;left:-9999px;';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            toastr.success('최초 요청을 복사했습니다.', '', { timeOut: 1800 });
+        } catch {
+            toastr.warning('복사에 실패했습니다.', '', { timeOut: 2000 });
+        }
+    });
+
     // ─── 메인 뷰 컨테이너 (컬럼 헤더 + 본문 영역) ───────────────────────────
     const mainWrap = document.createElement('div');
     mainWrap.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;background:var(--ws-panel2);border-radius:8px;border:1px solid var(--ws-border);';
@@ -542,6 +672,34 @@ function showDifferencePanelUI() {
     const contentArea = document.createElement('div');
     contentArea.style.cssText = 'flex:1;display:flex;min-height:0;overflow:hidden;position:relative;';
     mainWrap.appendChild(contentArea);
+
+    // ─── 추가 AI 수정 드로어 (onRefine 콜백 있을 때만 표시) ─────────────────
+    const refineDrawer = document.createElement('div');
+    refineDrawer.className = 'ws-diff-refine-drawer';
+    const refinePreview = document.createElement('div');
+    refinePreview.className = 'ws-diff-refine-preview';
+    const refineTa = document.createElement('textarea');
+    refineTa.className = 'ws-diff-refine-ta ws-thin-scroll';
+    refineTa.rows = 3;
+    refineTa.placeholder = '현재 수정된 시트를 바탕으로 AI에게 추가로 요청할 내용을 입력하세요...';
+    const refineBtns = document.createElement('div');
+    refineBtns.className = 'ws-diff-refine-btns';
+    const refineCancelBtn = document.createElement('button');
+    refineCancelBtn.type = 'button';
+    refineCancelBtn.className = 'ws-btn';
+    refineCancelBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;height:26px;';
+    refineCancelBtn.textContent = '취소';
+    const refineRunBtn = document.createElement('button');
+    refineRunBtn.type = 'button';
+    refineRunBtn.className = 'ws-btn ws-diff-review-apply';
+    refineRunBtn.style.cssText = 'padding:4px 12px;font-size:11.5px;height:26px;';
+    refineRunBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" style="font-size:10.5px;"></i><span>AI 수정 실행</span>';
+    refineBtns.appendChild(refineCancelBtn);
+    refineBtns.appendChild(refineRunBtn);
+    refineDrawer.appendChild(refinePreview);
+    refineDrawer.appendChild(refineTa);
+    refineDrawer.appendChild(refineBtns);
+    body.appendChild(refineDrawer);
 
     // 순차 검토 하단 액션 바 (검토 모드일 때만 표시)
     const reviewFooter = document.createElement('div');
@@ -807,7 +965,7 @@ function showDifferencePanelUI() {
             if (!el.title) {
                 if (isLeftOnlyReview) {
                     el.title = '원본에서 삭제된 줄 ([수정]으로 추가 가능)';
-                } else if (_reviewSession && ownSide === 'A') {
+                } else if (_reviewSession && _reviewSession.mode !== 'choose' && ownSide === 'A') {
                     el.title = '더블클릭/더블탭하여 대응하는 결과 줄 수정';
                 } else {
                     el.title = '더블클릭/더블탭하여 이 줄만 수정';
@@ -1053,7 +1211,7 @@ function showDifferencePanelUI() {
         const row = document.createElement('div');
         row.className = 'ws-diff-row';
         if (r.kind !== 'equal') row.setAttribute('data-ws-diff-changed', '1');
-        const isReview = !!_reviewSession;
+        const isStandardReview = !!_reviewSession && _reviewSession.mode !== 'choose';
 
         if (r.kind === 'equal') {
             row.appendChild(buildSplitCell({ kind: 'eq', lineNum: r.lineA, marker: ' ', html: r.htmlA || '&nbsp;', ownSide: 'A' }));
@@ -1061,7 +1219,7 @@ function showDifferencePanelUI() {
         } else if (r.kind === 'modified') {
             row.appendChild(buildSplitCell({
                 kind: 'del', lineNum: r.lineA, marker: '−', html: r.htmlA || '&nbsp;', ownSide: 'A',
-                editSide: isReview ? 'B' : 'A', editLine: isReview ? r.lineB : r.lineA,
+                editSide: isStandardReview ? 'B' : 'A', editLine: isStandardReview ? r.lineB : r.lineA,
             }));
             row.appendChild(buildSplitCell({
                 kind: 'add', lineNum: r.lineB, marker: '+', html: r.htmlB || '&nbsp;', ownSide: 'B',
@@ -1070,8 +1228,8 @@ function showDifferencePanelUI() {
         } else if (r.kind === 'left-only') {
             row.appendChild(buildSplitCell({
                 kind: 'del', lineNum: r.lineA, marker: '−', html: r.htmlA || '&nbsp;', ownSide: 'A',
-                editSide: isReview ? null : 'A', editLine: isReview ? null : r.lineA,
-                isLeftOnlyReview: isReview,
+                editSide: isStandardReview ? null : 'A', editLine: isStandardReview ? null : r.lineA,
+                isLeftOnlyReview: isStandardReview,
             }));
             row.appendChild(buildSplitCell({ kind: 'spacer', title: '텍스트 B에 해당 줄 없음 (위치 정렬)' }));
         } else {
@@ -1086,14 +1244,14 @@ function showDifferencePanelUI() {
 
     function renderUnifiedEntry(entry) {
         const r = entry.row;
-        const isReview = !!_reviewSession;
+        const isStandardReview = !!_reviewSession && _reviewSession.mode !== 'choose';
         if (r.kind === 'equal') {
             return [buildUnifiedRow({ kind: 'eq', lineA: r.lineA, lineB: r.lineB, marker: ' ', html: r.htmlA || '&nbsp;' })];
         }
         if (r.kind === 'modified') {
             const delRow = buildUnifiedRow({
                 kind: 'del', lineA: r.lineA, lineB: null, marker: '−', html: r.htmlA || '&nbsp;',
-                ownSide: 'A', editSide: isReview ? 'B' : 'A', editLine: isReview ? r.lineB : r.lineA,
+                ownSide: 'A', editSide: isStandardReview ? 'B' : 'A', editLine: isStandardReview ? r.lineB : r.lineA,
             });
             delRow.setAttribute('data-ws-diff-changed', '1');
             const addRow = buildUnifiedRow({
@@ -1105,8 +1263,8 @@ function showDifferencePanelUI() {
         if (r.kind === 'left-only') {
             const delRow = buildUnifiedRow({
                 kind: 'del', lineA: r.lineA, lineB: null, marker: '−', html: r.htmlA || '&nbsp;',
-                ownSide: 'A', editSide: isReview ? null : 'A', editLine: isReview ? null : r.lineA,
-                isLeftOnlyReview: isReview,
+                ownSide: 'A', editSide: isStandardReview ? null : 'A', editLine: isStandardReview ? null : r.lineA,
+                isLeftOnlyReview: isStandardReview,
             });
             delRow.setAttribute('data-ws-diff-changed', '1');
             return [delRow];
@@ -1123,7 +1281,11 @@ function showDifferencePanelUI() {
         if (!resetBtn) return;
         if (_reviewSession) {
             const curItem = _reviewSession.items[_reviewSession.index];
-            const edited = curItem && _diffState.textB !== (curItem.after ?? '');
+            const edited = curItem && (
+                _reviewSession.mode === 'choose'
+                    ? (_diffState.textA !== (curItem.before ?? '') || _diffState.textB !== (curItem.after ?? ''))
+                    : (_diffState.textB !== (curItem.after ?? ''))
+            );
             resetBtn.disabled = !edited;
             resetBtn.style.opacity = edited ? '1' : '0.4';
         } else {
@@ -1136,6 +1298,21 @@ function showDifferencePanelUI() {
         if (!_reviewSession) return;
         const curItem = _reviewSession.items[_reviewSession.index];
         if (!curItem) return;
+        if (_reviewSession.mode === 'choose') {
+            if (_reviewSession.exitPrompt === 'applied') {
+                const chosenLabel = _reviewSession.appliedSide === 'A' ? '저장 데이터' : '현재 데이터';
+                reviewHintEl.innerHTML = `<span style="color:#15803d;font-weight:600;">${chosenLabel} 적용 완료</span> · 저장 데이터를 지울지 선택하세요.`;
+            } else if (_reviewSession.exitPrompt === 'closing') {
+                reviewHintEl.textContent = '패널을 닫기 전에 저장 데이터를 지울지 선택하세요.';
+            } else if (!_diffState.lockedA || !_diffState.lockedB) {
+                reviewHintEl.innerHTML = '양쪽 모두 직접 수정 후 <b>[확인]</b>하거나 바로 적용할 수 있습니다.';
+            } else if (_diffState.textA === _diffState.textB) {
+                reviewHintEl.textContent = '양쪽 내용이 동일합니다. 적용하거나 닫으면서 저장 데이터를 정리하세요.';
+            } else {
+                reviewHintEl.textContent = '다른 줄 더블클릭 또는 [수정]으로 편집 후 어느 쪽을 쓸지 선택하세요.';
+            }
+            return;
+        }
         if (!_diffState.lockedB) {
             reviewHintEl.innerHTML = '직접 수정 후 <b>[확인]</b>으로 비교하거나 바로 반영하세요.';
         } else if (_diffState.textA === _diffState.textB) {
@@ -1170,42 +1347,330 @@ function showDifferencePanelUI() {
         renderAll();
     }
 
+    function renderRequestDrawer() {
+        const req = _reviewSession?.requestInfo;
+        if (!_reviewSession || !req || !_reviewSession.requestOpen) {
+            requestDrawer.style.display = 'none';
+            return;
+        }
+        requestDrawer.style.display = 'flex';
+        requestBody.innerHTML = '';
+        const rounds = Array.isArray(req.history) && req.history.length
+            ? req.history
+            : [{ round: 1, text: req.initial }];
+        rounds.forEach((entry, idx) => {
+            const box = document.createElement('div');
+            box.className = 'ws-diff-req-item';
+            const lbl = document.createElement('div');
+            lbl.className = 'ws-diff-req-label';
+            lbl.textContent = idx === 0 ? '최초 요청' : `추가 수정 요청 #${entry.round ?? idx + 1}`;
+            const txt = document.createElement('div');
+            txt.textContent = entry.text || '';
+            box.appendChild(lbl);
+            box.appendChild(txt);
+            requestBody.appendChild(box);
+        });
+    }
+
+    function renderRefineDrawer() {
+        if (!_reviewSession || !_reviewSession.onRefine || !_reviewSession.refineOpen) {
+            refineDrawer.style.display = 'none';
+            return;
+        }
+        refineDrawer.style.display = 'flex';
+        const initialReq = _reviewSession.requestInfo?.initial || '';
+        refinePreview.style.display = initialReq ? '' : 'none';
+        if (initialReq) {
+            refinePreview.textContent = `최초 요청: ${initialReq}`;
+            refinePreview.title = initialReq;
+        }
+    }
+
+    async function runRefineSubmit() {
+        if (!_reviewSession || !_reviewSession.onRefine || _reviewSession.busy) return;
+        const extraInstruction = refineTa.value.trim();
+        if (!extraInstruction) {
+            toastr.warning('추가 요청 내용을 입력해 주세요.', '', { timeOut: 2500 });
+            refineTa.focus();
+            return;
+        }
+        commitInlineEdit(false);
+        const liveTa = contentArea.querySelector('#ws-diff-textarea-b');
+        if (liveTa) _diffState.textB = liveTa.value;
+        const currentText = _diffState.textB;
+        const session = _reviewSession;
+        const curItem = session.items[session.index];
+        if (!curItem) return;
+
+        session.busy = true;
+        refineCancelBtn.disabled = true;
+        refineRunBtn.disabled = true;
+        refineTa.disabled = true;
+        refineRunBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="font-size:10.5px;"></i><span>AI 수정 중...</span>';
+        renderReviewFooter();
+        try {
+            const refinedText = await session.onRefine({
+                item: curItem,
+                itemIndex: session.index,
+                currentText,
+                initialRequest: session.requestInfo?.initial || '',
+                history: session.requestInfo?.history || [],
+                extraInstruction,
+            });
+            if (_reviewSession !== session) return;
+            if (typeof refinedText === 'string' && refinedText.trim()) {
+                const cleanRefined = refinedText.trim();
+                curItem.before = currentText;
+                curItem.after = cleanRefined;
+                _diffState.textA = currentText;
+                _diffState.textB = cleanRefined;
+                _diffState.lockedA = true;
+                _diffState.lockedB = true;
+                if (!session.requestInfo) {
+                    session.requestInfo = { initial: '', history: [] };
+                }
+                const nextRound = (session.requestInfo.history?.length || 1) + 1;
+                session.requestInfo.history.push({ round: nextRound, text: extraInstruction });
+                refineTa.value = '';
+                session.refineOpen = false;
+                renderAll();
+                toastr.success('추가 AI 수정 결과를 반영했습니다. 변경 내용을 확인하세요.', '', { timeOut: 2800 });
+            }
+        } catch (err) {
+            console.error('[Slashie Difference] AI refine failed:', err);
+            toastr.error('추가 AI 수정 중 오류가 발생했습니다.', '', { timeOut: 3500 });
+        } finally {
+            session.busy = false;
+            if (refineCancelBtn.isConnected) refineCancelBtn.disabled = false;
+            if (refineRunBtn.isConnected) {
+                refineRunBtn.disabled = false;
+                refineRunBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" style="font-size:10.5px;"></i><span>AI 수정 실행</span>';
+            }
+            if (refineTa.isConnected) refineTa.disabled = false;
+            if (_reviewSession === session) renderReviewFooter();
+        }
+    }
+
+    refineCancelBtn.addEventListener('click', () => {
+        if (!_reviewSession || _reviewSession.busy) return;
+        _reviewSession.refineOpen = false;
+        renderRefineDrawer();
+        renderReviewFooter();
+    });
+    refineRunBtn.addEventListener('click', () => { runRefineSubmit(); });
+    refineTa.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            runRefineSubmit();
+        }
+    });
+
     function renderHeader() {
         if (titleDiv) {
             if (_reviewSession) {
                 const curItem = _reviewSession.items[_reviewSession.index];
                 const total = _reviewSession.items.length;
                 const stepText = total > 1 ? `${_reviewSession.index + 1} / ${total} · ${curItem.label}` : curItem.label;
+                const hasReq = !!_reviewSession.requestInfo;
+                titleDiv.style.cursor = hasReq ? 'pointer' : '';
+                titleDiv.title = hasReq ? '클릭하여 최초 요청 보기' : '';
+                titleDiv.onclick = hasReq ? () => {
+                    if (!_reviewSession?.requestInfo) return;
+                    _reviewSession.requestOpen = !_reviewSession.requestOpen;
+                    renderRequestDrawer();
+                    renderHeader();
+                } : null;
                 titleDiv.innerHTML = `<i class="fa-solid fa-code-compare" style="color:#f59e0b;font-size:13.5px;flex-shrink:0;"></i>`
                     + `<span style="white-space:nowrap;">${escapeHTML(_reviewSession.titlePrefix)}</span>`
-                    + `<span class="ws-diff-step-pill">${escapeHTML(stepText)}</span>`;
+                    + `<span class="ws-diff-step-pill">${escapeHTML(stepText)}</span>`
+                    + (hasReq
+                        ? `<button type="button" class="ws-btn ws-diff-req-toggle${_reviewSession.requestOpen ? ' is-open' : ''}" title="최초 요청 다시 보기"><i class="fa-solid fa-scroll"></i><span>최초 요청</span></button>`
+                        : '');
+                if (hasReq) {
+                    const reqBtn = titleDiv.querySelector('.ws-diff-req-toggle');
+                    reqBtn?.addEventListener('pointerdown', e => e.stopPropagation());
+                    reqBtn?.addEventListener('click', e => {
+                        e.stopPropagation();
+                        if (!_reviewSession?.requestInfo) return;
+                        _reviewSession.requestOpen = !_reviewSession.requestOpen;
+                        renderRequestDrawer();
+                        renderHeader();
+                    });
+                }
             } else {
+                titleDiv.style.cursor = '';
+                titleDiv.title = '';
+                titleDiv.onclick = null;
                 titleDiv.innerHTML = '<i class="fa-solid fa-code-compare" style="color:#f59e0b;font-size:13.5px;"></i><span>텍스트 비교</span>';
             }
         }
         if (swapBtn) swapBtn.style.display = _reviewSession ? 'none' : 'flex';
         if (resetBtn) {
-            resetBtn.title = _reviewSession ? 'AI 변환 원안으로 되돌리기' : '모든 텍스트 초기화';
+            resetBtn.title = _reviewSession
+                ? (_reviewSession.mode === 'choose' ? '비교 원안으로 되돌리기' : 'AI 변환 원안으로 되돌리기')
+                : '모든 텍스트 초기화';
             syncResetButton();
         }
+    }
+
+    function renderChoiceFooter(curItem) {
+        reviewFooter.style.display = 'flex';
+        reviewFooter.classList.toggle('is-exit-prompt', !!_reviewSession.exitPrompt);
+        syncReviewFooterHint();
+        reviewActionsEl.innerHTML = '';
+
+        const flushLiveChoiceInputs = () => {
+            commitInlineEdit(false);
+            const taA = contentArea.querySelector('#ws-diff-textarea-a');
+            if (taA) _diffState.textA = taA.value;
+            const taB = contentArea.querySelector('#ws-diff-textarea-b');
+            if (taB) _diffState.textB = taB.value;
+        };
+
+        if (_reviewSession.exitPrompt) {
+            const resumeBtn = document.createElement('button');
+            resumeBtn.className = 'ws-btn ws-diff-review-skip';
+            resumeBtn.textContent = '계속 비교';
+            resumeBtn.addEventListener('click', () => {
+                if (!_reviewSession || _reviewSession.busy) return;
+                _reviewSession.exitPrompt = null;
+                renderReviewFooter();
+            });
+
+            const keepBtn = document.createElement('button');
+            keepBtn.className = 'ws-btn ws-diff-review-skip';
+            keepBtn.innerHTML = '<i class="fa-solid fa-bookmark" style="font-size:10.5px;"></i><span>유지하고 닫기</span>';
+            keepBtn.title = '저장된 스냅샷을 유지한 채 비교 패널을 닫습니다.';
+            keepBtn.addEventListener('click', async () => {
+                if (!_reviewSession || _reviewSession.busy) return;
+                _reviewSession.busy = true;
+                try { await curItem.onKeepSaved?.(); } catch { }
+                closePanel(PANEL_ID);
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.className = 'ws-btn ws-diff-review-danger';
+            delBtn.innerHTML = '<i class="fa-solid fa-trash-can" style="font-size:10.5px;"></i><span>삭제 후 닫기</span>';
+            delBtn.title = '저장된 스냅샷을 삭제하고 비교 패널을 닫습니다.';
+            delBtn.addEventListener('click', async () => {
+                if (!_reviewSession || _reviewSession.busy) return;
+                _reviewSession.busy = true;
+                resumeBtn.disabled = keepBtn.disabled = delBtn.disabled = true;
+                try {
+                    await curItem.onDeleteSaved?.();
+                    closePanel(PANEL_ID);
+                } catch (err) {
+                    console.error('[Slashie Difference] Delete saved snapshot failed:', err);
+                    toastr.error('저장 데이터 삭제에 실패했습니다.', '', { timeOut: 3000 });
+                    if (_reviewSession) _reviewSession.busy = false;
+                    if (resumeBtn.isConnected) resumeBtn.disabled = keepBtn.disabled = delBtn.disabled = false;
+                }
+            });
+
+            reviewActionsEl.appendChild(resumeBtn);
+            reviewActionsEl.appendChild(keepBtn);
+            reviewActionsEl.appendChild(delBtn);
+            return;
+        }
+
+        const closeChoiceBtn = document.createElement('button');
+        closeChoiceBtn.className = 'ws-btn ws-diff-review-skip';
+        closeChoiceBtn.textContent = '닫기';
+        closeChoiceBtn.title = '텍스트를 변경하지 않고 패널을 닫습니다.';
+        closeChoiceBtn.addEventListener('click', () => {
+            if (!_reviewSession || _reviewSession.busy) return;
+            _reviewSession.exitPrompt = 'closing';
+            renderReviewFooter();
+        });
+
+        const applyChoice = async side => {
+            if (!_reviewSession || _reviewSession.busy) return;
+            flushLiveChoiceInputs();
+            const chosenText = side === 'A' ? _diffState.textA : _diffState.textB;
+            const session = _reviewSession;
+            session.busy = true;
+            closeChoiceBtn.disabled = applyABtn.disabled = applyBBtn.disabled = true;
+            try {
+                const ok = await curItem.onApply?.(chosenText, side);
+                if (ok === false) return;
+                _diffState.lockedA = true;
+                _diffState.lockedB = true;
+                session.appliedCount++;
+                session.appliedSide = side;
+                session.exitPrompt = 'applied';
+                clearLastReviewToast(session);
+                renderAll();
+            } catch (err) {
+                console.error('[Slashie Difference] Choice apply failed:', err);
+                toastr.error('반영에 실패했습니다.', '', { timeOut: 3500 });
+            } finally {
+                session.busy = false;
+                if (closeChoiceBtn.isConnected) closeChoiceBtn.disabled = applyABtn.disabled = applyBBtn.disabled = false;
+            }
+        };
+
+        const applyABtn = document.createElement('button');
+        applyABtn.className = 'ws-btn ws-diff-review-apply-a';
+        applyABtn.innerHTML = `<i class="fa-solid fa-download" style="font-size:11px;"></i><span>${escapeHTML(curItem.applyALabel || '저장 데이터 적용')}</span>`;
+        applyABtn.title = '왼쪽(저장 데이터) 내용을 텍스트박스에 적용합니다.';
+        applyABtn.addEventListener('click', () => applyChoice('A'));
+
+        const applyBBtn = document.createElement('button');
+        applyBBtn.className = 'ws-btn ws-diff-review-apply';
+        applyBBtn.innerHTML = `<i class="fa-solid fa-check" style="font-size:11px;"></i><span>${escapeHTML(curItem.applyBLabel || '현재 데이터 적용')}</span>`;
+        applyBBtn.title = '오른쪽(현재 데이터) 내용을 텍스트박스에 적용합니다.';
+        applyBBtn.addEventListener('click', () => applyChoice('B'));
+
+        reviewActionsEl.appendChild(closeChoiceBtn);
+        reviewActionsEl.appendChild(applyABtn);
+        reviewActionsEl.appendChild(applyBBtn);
     }
 
     function renderReviewFooter() {
         if (!_reviewSession) {
             reviewFooter.style.display = 'none';
+            reviewFooter.classList.remove('is-exit-prompt');
             reviewActionsEl.innerHTML = '';
             return;
         }
         const curItem = _reviewSession.items[_reviewSession.index];
+        if (_reviewSession.mode === 'choose') {
+            renderChoiceFooter(curItem);
+            return;
+        }
+        reviewFooter.classList.remove('is-exit-prompt');
         const hasNext = _reviewSession.index + 1 < _reviewSession.items.length;
         reviewFooter.style.display = 'flex';
         syncReviewFooterHint();
 
         reviewActionsEl.innerHTML = '';
+
+        let refineBtn = null;
+        if (_reviewSession.onRefine) {
+            refineBtn = document.createElement('button');
+            refineBtn.type = 'button';
+            refineBtn.className = 'ws-btn ws-diff-review-refine' + (_reviewSession.refineOpen ? ' is-open' : '');
+            refineBtn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles" style="font-size:11px;"></i><span>AI 추가 수정</span>';
+            refineBtn.title = '현재 시트를 기반으로 AI에게 추가 수정을 요청합니다.';
+            refineBtn.disabled = !!_reviewSession.busy;
+            refineBtn.addEventListener('click', () => {
+                if (!_reviewSession || _reviewSession.busy) return;
+                _reviewSession.refineOpen = !_reviewSession.refineOpen;
+                renderRefineDrawer();
+                renderReviewFooter();
+                if (_reviewSession.refineOpen) {
+                    requestAnimationFrame(() => refineTa.focus());
+                }
+            });
+            reviewActionsEl.appendChild(refineBtn);
+        }
+
         const skipBtn = document.createElement('button');
         skipBtn.className = 'ws-btn ws-diff-review-skip';
         skipBtn.textContent = hasNext ? '건너뛰기' : '반영 안 함';
         skipBtn.title = hasNext ? '이 항목은 반영하지 않고 다음 항목으로 넘어갑니다.' : '이 항목을 반영하지 않고 검토를 마칩니다.';
+        skipBtn.disabled = !!_reviewSession.busy;
         skipBtn.addEventListener('click', () => {
             if (!_reviewSession || _reviewSession.busy) return;
             advanceOrFinishReview();
@@ -1216,6 +1681,7 @@ function showDifferencePanelUI() {
         const btnLabel = curItem.applyLabel || `${curItem.label}에 반영`;
         applyBtn.innerHTML = `<i class="fa-solid fa-check" style="font-size:11px;"></i><span>${escapeHTML(btnLabel)}</span>`;
         applyBtn.title = hasNext ? `${btnLabel} 후 다음 항목으로 이동합니다.` : `${btnLabel} 후 검토를 마칩니다.`;
+        applyBtn.disabled = !!_reviewSession.busy;
         applyBtn.addEventListener('click', async () => {
             if (!_reviewSession || _reviewSession.busy) return;
             commitInlineEdit(false);
@@ -1224,6 +1690,7 @@ function showDifferencePanelUI() {
             const finalText = _diffState.textB;
             const session = _reviewSession;
             session.busy = true;
+            if (refineBtn) refineBtn.disabled = true;
             skipBtn.disabled = true;
             applyBtn.disabled = true;
             try {
@@ -1243,6 +1710,7 @@ function showDifferencePanelUI() {
                 toastr.error('반영에 실패했습니다.', '', { timeOut: 3500 });
             } finally {
                 session.busy = false;
+                if (refineBtn?.isConnected) refineBtn.disabled = false;
                 if (skipBtn.isConnected) skipBtn.disabled = false;
                 if (applyBtn.isConnected) applyBtn.disabled = false;
             }
@@ -1254,15 +1722,22 @@ function showDifferencePanelUI() {
 
     function renderAll(opts = {}) {
         const isReview = !!_reviewSession;
+        const isChoice = _reviewSession?.mode === 'choose';
+        const isStandardReview = isReview && !isChoice;
+        const curSessionItem = isReview ? _reviewSession.items[_reviewSession.index] : null;
         const bothLocked = _diffState.lockedA && _diffState.lockedB;
         const unifiedCompare = bothLocked && _diffState.viewMode === 'unified';
         renderHeader();
+        renderRequestDrawer();
+        renderRefineDrawer();
 
         // 헤더 A 갱신
         colHeaderA.innerHTML = '';
         const titleA = document.createElement('div');
         titleA.style.cssText = 'font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:6px;color:var(--ws-text);';
-        if (isReview) {
+        if (isChoice) {
+            titleA.innerHTML = `<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:rgba(239,68,68,0.14);color:#c62828;font-weight:700;font-size:12px;">−</span><span>${escapeHTML(curSessionItem?.labelA || '저장 데이터')}</span>`;
+        } else if (isReview) {
             titleA.innerHTML = '<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:rgba(239,68,68,0.14);color:#c62828;font-weight:700;font-size:12px;">−</span><span>원본 (Before)</span>';
         } else {
             const tagA = _diffState.targetA ? `<span style="font-size:11px;color:var(--ws-text2);font-weight:400;">#${_diffState.targetA.swipeNum != null ? `${_diffState.targetA.msgIdx}-${_diffState.targetA.swipeNum}` : _diffState.targetA.msgIdx}</span>` : '';
@@ -1272,7 +1747,7 @@ function showDifferencePanelUI() {
         const actionsA = document.createElement('div');
         actionsA.style.cssText = 'display:flex;align-items:center;gap:6px;';
 
-        if (!isReview) {
+        if (!isStandardReview) {
             const btnA = document.createElement('button');
             btnA.className = 'ws-btn' + (_diffState.lockedA ? '' : ' ws-btn-accent');
             btnA.style.cssText = 'padding:3px 10px;font-size:11.5px;height:24px;border-radius:6px;';
@@ -1292,7 +1767,7 @@ function showDifferencePanelUI() {
             });
             actionsA.appendChild(btnA);
 
-            if (_diffState.lockedA) {
+            if (_diffState.lockedA && !isReview) {
                 const applyBtnA = document.createElement('button');
                 applyBtnA.className = 'ws-btn ws-btn-accent';
                 applyBtnA.style.cssText = 'padding:3px 10px;font-size:11.5px;height:24px;border-radius:6px;color:#c62828;';
@@ -1312,7 +1787,9 @@ function showDifferencePanelUI() {
         colHeaderB.innerHTML = '';
         const titleB = document.createElement('div');
         titleB.style.cssText = 'font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:6px;color:var(--ws-text);';
-        if (isReview) {
+        if (isChoice) {
+            titleB.innerHTML = `<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:rgba(34,197,94,0.16);color:#15803d;font-weight:700;font-size:12px;">+</span><span>${escapeHTML(curSessionItem?.labelB || '현재 데이터')}</span>`;
+        } else if (isReview) {
             titleB.innerHTML = '<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:rgba(34,197,94,0.16);color:#15803d;font-weight:700;font-size:12px;">+</span><span>결과 (After)</span>';
         } else {
             const tagB = _diffState.targetB ? `<span style="font-size:11px;color:var(--ws-text2);font-weight:400;">#${_diffState.targetB.swipeNum != null ? `${_diffState.targetB.msgIdx}-${_diffState.targetB.swipeNum}` : _diffState.targetB.msgIdx}</span>` : '';
@@ -1495,11 +1972,11 @@ function showDifferencePanelUI() {
             if (unifiedCompare) {
                 const editBothBtn = document.createElement('button');
                 editBothBtn.className = 'ws-btn ws-diff-ctrl-btn';
-                editBothBtn.innerHTML = `<i class="fa-solid fa-pen" style="margin-right:3px;font-size:10px;"></i>${isReview ? '결과 수정' : '다시 편집'}`;
+                editBothBtn.innerHTML = `<i class="fa-solid fa-pen" style="margin-right:3px;font-size:10px;"></i>${isStandardReview ? '결과 수정' : '다시 편집'}`;
                 editBothBtn.addEventListener('click', () => {
                     commitInlineEdit(false);
                     const fullEditScroll = captureFullEditScrollTargets();
-                    if (!isReview) _diffState.lockedA = false;
+                    if (!isStandardReview) _diffState.lockedA = false;
                     _diffState.lockedB = false;
                     renderAll({ fullEditScroll });
                 });
@@ -1570,7 +2047,7 @@ function showDifferencePanelUI() {
 
     renderAll();
     attachPanelResizers(panel);
-    raiseToTop(panel);
+    raiseToTopHigh(panel);
 }
 
 // ─── 슬래시 커맨드 등록 ───────────────────────────────────────────────────────
@@ -1634,9 +2111,24 @@ export function registerDifferenceCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'difference',
         helpString: 'Open side-by-side text difference and similarity inspection panel. Usage: /difference [msg1] [msg2] (e.g. 21 24, 21-1 21-3, or 7)',
-        unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Message index/swipe (e.g. 21 24, 21-1 21-3) or text (optional)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
+        splitUnnamedArgument: true,
+        unnamedArgumentList: [
+            SlashCommandArgument.fromProps({
+                description: 'First message index/swipe (e.g. 21 or 21-1) or text',
+                typeList: [ARGUMENT_TYPE.STRING],
+                isRequired: false,
+                enumProvider: createMessageEnumProvider({ allowSwipeDash: true }),
+            }),
+            SlashCommandArgument.fromProps({
+                description: 'Second message index/swipe (e.g. 24 or 21-3)',
+                typeList: [ARGUMENT_TYPE.STRING],
+                isRequired: false,
+                acceptsMultiple: true,
+                enumProvider: createMessageEnumProvider({ allowSwipeDash: true }),
+            }),
+        ],
         callback: (_a, value) => {
-            const raw = String(value ?? '').trim();
+            const raw = (Array.isArray(value) ? value.map(v => String(v ?? '')).join(' ') : String(value ?? '')).trim();
             if (!raw) {
                 openDifferencePanel();
                 return '';

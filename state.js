@@ -6,32 +6,24 @@ export const SUMMARY = '꒰⍤꒱ ༘&#42; Collapsed';
 
 export const getChat = () => SillyTavern.getContext().chat;
 
-function captureUndo(mesId, beforeText, afterText, isTranslation, name, isUser, swipeId) {
+function captureUndo(mesId, beforeText, afterText, isTranslation, name, isUser, swipeId, swipeCount) {
     try {
         if (typeof window !== 'undefined' && typeof window._slashieRecordUndo === 'function') {
-            window._slashieRecordUndo({ mesId, beforeText, afterText, isTranslation, name, isUser, swipeId });
+            window._slashieRecordUndo({ mesId, beforeText, afterText, isTranslation, name, isUser, swipeId, swipeCount });
         }
     } catch (e) {
         console.warn('[Slashie] Undo snapshot error:', e);
     }
 }
 
-export async function editMessage(idx, newMes, skipSave = false) {
-    const ctx = SillyTavern.getContext(), chat = getChat();
-    const msg = chat?.[idx];
-    if (!msg) return;
-    if (msg.mes !== newMes) {
-        captureUndo(idx, msg.mes, newMes, false, msg.name, msg.is_user, msg.swipe_id);
-    }
-    msg.mes = newMes;
-    const sid = msg.swipe_id ?? 0;
-    if (msg.swipes && sid < msg.swipes.length) msg.swipes[sid] = newMes;
+async function renderAndSaveMessage(ctx, idx, msg, fallbackText, skipSave = false) {
     if (typeof ctx.updateMessageBlock === 'function') {
         ctx.updateMessageBlock(idx, msg);
     } else {
         const el = document.querySelector(`#chat [mesid="${idx}"] .mes_text`);
-        if (el && ctx.messageFormatting)
-            el.innerHTML = ctx.messageFormatting(newMes, msg.name, msg.is_system, msg.is_user, idx);
+        if (el && ctx.messageFormatting) {
+            el.innerHTML = ctx.messageFormatting(fallbackText, msg.name, msg.is_system, msg.is_user, idx);
+        }
     }
 
     if (ctx.eventSource && ctx.event_types?.MESSAGE_UPDATED) {
@@ -48,6 +40,19 @@ export async function editMessage(idx, newMes, skipSave = false) {
     }
 }
 
+export async function editMessage(idx, newMes, skipSave = false) {
+    const ctx = SillyTavern.getContext(), chat = getChat();
+    const msg = chat?.[idx];
+    if (!msg) return;
+    if (msg.mes !== newMes) {
+        captureUndo(idx, msg.mes, newMes, false, msg.name, msg.is_user, msg.swipe_id, Array.isArray(msg.swipes) ? msg.swipes.length : 0);
+    }
+    msg.mes = newMes;
+    const sid = msg.swipe_id ?? 0;
+    if (msg.swipes && sid < msg.swipes.length) msg.swipes[sid] = newMes;
+    await renderAndSaveMessage(ctx, idx, msg, newMes, skipSave);
+}
+
 // 번역 확장(display_text / magic_translation)의 번역문 필드 수정 및 동기화
 export async function editTranslatedText(idx, newText, skipSave = false) {
     const ctx = SillyTavern.getContext(), chat = getChat();
@@ -55,7 +60,7 @@ export async function editTranslatedText(idx, newText, skipSave = false) {
     if (!msg) return;
     const oldText = msg.extra?.display_text ?? msg.extra?.magic_translation?.translatedText ?? '';
     if (oldText !== newText) {
-        captureUndo(idx, oldText, newText, true, msg.name, msg.is_user, msg.swipe_id);
+        captureUndo(idx, oldText, newText, true, msg.name, msg.is_user, msg.swipe_id, Array.isArray(msg.swipes) ? msg.swipes.length : 0);
     }
     if (!msg.extra) msg.extra = {};
     msg.extra.display_text = newText;
@@ -78,25 +83,89 @@ export async function editTranslatedText(idx, newText, skipSave = false) {
             }
         }
     }
-    if (typeof ctx.updateMessageBlock === 'function') {
-        ctx.updateMessageBlock(idx, msg);
-    } else {
-        const el = document.querySelector(`#chat [mesid="${idx}"] .mes_text`);
-        if (el && ctx.messageFormatting) el.innerHTML = ctx.messageFormatting(newText, msg.name, msg.is_system, msg.is_user, idx);
+    await renderAndSaveMessage(ctx, idx, msg, newText, skipSave);
+}
+
+/**
+ * Transform both `msg.mes` (and active swipe) and any active translation fields (`display_text`,
+ * `magic_translation`, `swipe_translations`, `swipe_info[sid].extra`) atomically in a single render.
+ */
+export async function transformMessageAndTranslation(idx, transformFn, skipSave = false) {
+    const ctx = SillyTavern.getContext(), chat = getChat();
+    const msg = chat?.[idx];
+    if (!msg || typeof transformFn !== 'function') return false;
+
+    let changed = false;
+    const sid = msg.swipe_id ?? 0;
+    const swipeCount = Array.isArray(msg.swipes) ? msg.swipes.length : 0;
+
+    const origText = typeof msg.mes === 'string' ? msg.mes : '';
+    const nextOrig = transformFn(origText, { isTranslation: false, msg });
+    if (typeof nextOrig === 'string' && nextOrig !== origText) {
+        captureUndo(idx, origText, nextOrig, false, msg.name, msg.is_user, msg.swipe_id, swipeCount);
+        msg.mes = nextOrig;
+        if (Array.isArray(msg.swipes) && sid < msg.swipes.length) msg.swipes[sid] = nextOrig;
+        changed = true;
     }
 
-    if (ctx.eventSource && ctx.event_types?.MESSAGE_UPDATED) {
-        ctx.eventSource.emit(ctx.event_types.MESSAGE_UPDATED, idx);
-    }
-    if (!skipSave) {
-        if (typeof ctx.saveChat === 'function') {
-            await ctx.saveChat();
-        } else if (typeof ctx.saveChatConditional === 'function') {
-            await ctx.saveChatConditional();
-        } else if (typeof ctx.saveChatDebounced === 'function') {
-            ctx.saveChatDebounced();
+    const swipeTransObj = (msg.swipe_id !== undefined) ? msg.extra?.swipe_translations?.[msg.swipe_id] : null;
+    const swipeInfoExtra = (Array.isArray(msg.swipe_info) && msg.swipe_id !== undefined && msg.swipe_info[msg.swipe_id]?.extra && typeof msg.swipe_info[msg.swipe_id].extra === 'object')
+        ? msg.swipe_info[msg.swipe_id].extra
+        : null;
+
+    const transSlots = [
+        (typeof msg.extra?.display_text === 'string' && msg.extra.display_text.length > 0)
+            ? { get: () => msg.extra.display_text, set: v => { msg.extra.display_text = v; } }
+            : null,
+        (typeof msg.extra?.magic_translation?.translatedText === 'string' && msg.extra.magic_translation.translatedText.length > 0)
+            ? {
+                get: () => msg.extra.magic_translation.translatedText,
+                set: v => {
+                    msg.extra.magic_translation.translatedText = v;
+                    if (msg.swipe_id !== undefined) msg.extra.magic_translation.swipe_id = msg.swipe_id;
+                },
+            }
+            : null,
+        (typeof swipeTransObj?.display_text === 'string' && swipeTransObj.display_text.length > 0)
+            ? { get: () => swipeTransObj.display_text, set: v => { swipeTransObj.display_text = v; } }
+            : null,
+        (typeof swipeInfoExtra?.display_text === 'string' && swipeInfoExtra.display_text.length > 0)
+            ? { get: () => swipeInfoExtra.display_text, set: v => { swipeInfoExtra.display_text = v; } }
+            : null,
+        (typeof swipeInfoExtra?.magic_translation?.translatedText === 'string' && swipeInfoExtra.magic_translation.translatedText.length > 0)
+            ? {
+                get: () => swipeInfoExtra.magic_translation.translatedText,
+                set: v => {
+                    swipeInfoExtra.magic_translation.translatedText = v;
+                    if (swipeInfoExtra.magic_translation.swipe_id === undefined && msg.swipe_id !== undefined) {
+                        swipeInfoExtra.magic_translation.swipe_id = msg.swipe_id;
+                    }
+                },
+            }
+            : null,
+    ].filter(Boolean);
+
+    let undoBefore = null;
+    let undoAfter = null;
+    for (const slot of transSlots) {
+        const curVal = slot.get();
+        const nextVal = transformFn(curVal, { isTranslation: true, msg });
+        if (typeof nextVal === 'string' && nextVal !== curVal) {
+            if (undoBefore === null) {
+                undoBefore = curVal;
+                undoAfter = nextVal;
+            }
+            slot.set(nextVal);
+            changed = true;
         }
     }
+    if (undoBefore !== null) {
+        captureUndo(idx, undoBefore, undoAfter, true, msg.name, msg.is_user, msg.swipe_id, swipeCount);
+    }
+
+    if (!changed) return false;
+    await renderAndSaveMessage(ctx, idx, msg, msg.extra?.display_text ?? msg.mes, skipSave);
+    return true;
 }
 
 export function getSearchableText(msg) {
@@ -179,10 +248,9 @@ function waitOneBatchLoaded(chatEl, lb, batchTimeoutMs = 2000) {
 }
 
 /**
- * #show_more_messages 배치를 겹치지 않게 순차 로드해 predicate가 true가 될 때까지 대기.
- * (/goto, /move 등이 동시에 여러 번 클릭해 ST 레이아웃·이벤트가 꼬이는 문제 방지)
+ * Internal sequential loader (must be called directly when already inside _loadMessagesChain).
  */
-export function loadMessagesUntil(predicate, options = {}) {
+async function runLoadMessagesUntilInternal(chatEl, predicate, options = {}) {
     const {
         maxBatches = 200,
         timeoutMs = 15000,
@@ -190,86 +258,171 @@ export function loadMessagesUntil(predicate, options = {}) {
         isCancelled = null,
     } = options;
 
+    if (!chatEl) return false;
+    const startedAt = Date.now();
+    let stagnantCount = 0;
+
+    for (let batch = 0; batch < maxBatches; batch++) {
+        if (isCancelled?.() || !chatEl.isConnected) return false;
+        if (predicate()) return true;
+        if (Date.now() - startedAt >= timeoutMs) break;
+
+        const lb = document.getElementById('show_more_messages');
+        if (!isLoadBtnUsable(lb)) break;
+
+        const prevFirst = getFirstDisplayedMesId(chatEl);
+        const prevCount = chatEl.querySelectorAll('.mes').length;
+
+        await waitOneBatchLoaded(chatEl, lb, batchTimeoutMs);
+        await nextFrame();
+
+        if (isCancelled?.() || !chatEl.isConnected) return false;
+        if (predicate()) return true;
+
+        const curFirst = getFirstDisplayedMesId(chatEl);
+        const curCount = chatEl.querySelectorAll('.mes').length;
+        if (curFirst === prevFirst && curCount === prevCount) {
+            stagnantCount++;
+            if (stagnantCount >= 2) break;
+        } else {
+            stagnantCount = 0;
+        }
+    }
+    return !!(!isCancelled?.() && predicate());
+}
+
+/**
+ * #show_more_messages 배치를 겹치지 않게 순차 로드해 predicate가 true가 될 때까지 대기.
+ * (/move 등 범위 일괄 로드용)
+ */
+export function loadMessagesUntil(predicate, options = {}) {
     try { if (predicate()) return Promise.resolve(true); } catch { return Promise.resolve(false); }
 
-    const run = _loadMessagesChain.then(async () => {
-        const chatEl = document.getElementById('chat');
-        if (!chatEl) return false;
-        const startedAt = Date.now();
-        let stagnantCount = 0;
-
-        for (let batch = 0; batch < maxBatches; batch++) {
-            if (isCancelled?.() || !chatEl.isConnected) return false;
-            if (predicate()) return true;
-            if (Date.now() - startedAt >= timeoutMs) break;
-
-            const lb = document.getElementById('show_more_messages');
-            if (!isLoadBtnUsable(lb)) break;
-
-            const prevFirst = getFirstDisplayedMesId(chatEl);
-            const prevCount = chatEl.querySelectorAll('.mes').length;
-
-            await waitOneBatchLoaded(chatEl, lb, batchTimeoutMs);
-            await nextFrame();
-
-            if (isCancelled?.() || !chatEl.isConnected) return false;
-            if (predicate()) return true;
-
-            const curFirst = getFirstDisplayedMesId(chatEl);
-            const curCount = chatEl.querySelectorAll('.mes').length;
-            if (curFirst === prevFirst && curCount === prevCount) {
-                stagnantCount++;
-                if (stagnantCount >= 2) break;
-            } else {
-                stagnantCount = 0;
-            }
-        }
-        return !!(!isCancelled?.() && predicate());
-    });
+    const run = _loadMessagesChain.then(() =>
+        runLoadMessagesUntilInternal(document.getElementById('chat'), predicate, options),
+    );
 
     _loadMessagesChain = run.catch(() => false);
     return run;
 }
 
+let _coreChatJumpHelpersPromise = null;
+async function getCoreChatJumpHelpers() {
+    if (typeof globalThis !== 'undefined' && globalThis.__wsChatJumpHelpers && typeof globalThis.__wsChatJumpHelpers.showMoreMessages === 'function') {
+        return globalThis.__wsChatJumpHelpers;
+    }
+    if (!_coreChatJumpHelpersPromise) {
+        _coreChatJumpHelpersPromise = import('/script.js')
+            .then(mod => (typeof mod?.showMoreMessages === 'function' ? mod : null))
+            .catch(() => null);
+    }
+    return _coreChatJumpHelpersPromise;
+}
+
+function scrollChatToMessageInstant(chatEl, targetEl) {
+    if (!chatEl || !targetEl?.isConnected) return;
+    const containerRect = chatEl.getBoundingClientRect?.();
+    const elementRect = targetEl.getBoundingClientRect?.();
+    if (
+        containerRect && elementRect &&
+        Number.isFinite(elementRect.top) && Number.isFinite(containerRect.top) &&
+        typeof chatEl.scrollTo === 'function'
+    ) {
+        const scrollPosition = elementRect.top - containerRect.top + (Number(chatEl.scrollTop) || 0);
+        chatEl.scrollTo({
+            top: scrollPosition,
+            behavior: 'auto',
+        });
+        return;
+    }
+    targetEl.scrollIntoView?.({ block: 'start', behavior: 'auto' });
+}
+
+/**
+ * /goto 및 점프 링크용 즉시 이동 엔진.
+ * SillyTavern 기본 /chat-jump 와 동일하게 showMoreMessages + scrollTo를 사용하되,
+ * 부드러운 스크롤 애니메이션(smooth) 및 메시지 박스 반짝임(flashHighlight)은 제거합니다.
+ */
 export function loadAndScrollTo(idx) {
     const chatEl = document.getElementById('chat');
-    if (!chatEl) return;
+    if (!chatEl) return Promise.resolve(false);
     const token = ++_scrollTaskToken;
     const isCancelled = () => token !== _scrollTaskToken || !chatEl.isConnected;
-    const findMes = () => chatEl.querySelector(`[mesid="${idx}"]`);
-    const scrollTarget = el => {
-        if (!el?.isConnected || isCancelled()) return;
-        el.scrollIntoView({ block: 'start', behavior: 'auto' });
-    };
+    const findMes = () => chatEl.querySelector(`.mes[mesid="${idx}"]`) || chatEl.querySelector(`[mesid="${idx}"]`);
 
     const immediate = findMes();
-    if (immediate) { scrollTarget(immediate); return; }
+    if (immediate) {
+        scrollChatToMessageInstant(chatEl, immediate);
+        return Promise.resolve(true);
+    }
 
-    loadMessagesUntil(() => !!findMes(), {
-        maxBatches: 200,
-        timeoutMs: 25000,
-        isCancelled,
-    }).then(found => {
-        if (isCancelled()) return;
-        const target = found ? findMes() : null;
-        if (target) {
-            scrollTarget(target);
-            requestAnimationFrame(() => {
-                if (!isCancelled() && target.isConnected) scrollTarget(target);
-            });
-        } else if (!isLoadBtnUsable(document.getElementById('show_more_messages'))) {
-            chatEl.scrollTo({ top: 0 });
+    const run = _loadMessagesChain.then(async () => {
+        if (isCancelled()) return false;
+        let target = findMes();
+
+        if (!target) {
+            const core = await getCoreChatJumpHelpers();
+            if (isCancelled()) return false;
+            if (core && typeof core.showMoreMessages === 'function') {
+                const coreFirst = typeof core.getFirstDisplayedMessageId === 'function'
+                    ? core.getFirstDisplayedMessageId()
+                    : null;
+                const firstDisplayed = Number.isFinite(coreFirst) ? coreFirst : getFirstDisplayedMesId(chatEl);
+                if (Number.isFinite(firstDisplayed) && idx < firstDisplayed) {
+                    const needToLoadCount = firstDisplayed - idx;
+                    try {
+                        await core.showMoreMessages(needToLoadCount);
+                        await nextFrame();
+                    } catch (err) {
+                        console.warn('[Slashie] /goto showMoreMessages fallback:', err);
+                    }
+                }
+            }
+            target = findMes();
         }
+
+        if (!target && !isCancelled()) {
+            const ok = await runLoadMessagesUntilInternal(chatEl, () => !!findMes(), {
+                maxBatches: 200,
+                timeoutMs: 25000,
+                isCancelled,
+            });
+            if (ok) target = findMes();
+        }
+
+        if (isCancelled()) return false;
+        if (target) {
+            scrollChatToMessageInstant(chatEl, target);
+            await nextFrame();
+            if (!isCancelled() && target.isConnected) {
+                scrollChatToMessageInstant(chatEl, target);
+            }
+            return true;
+        }
+
+        if (!isLoadBtnUsable(document.getElementById('show_more_messages'))) {
+            chatEl.scrollTo?.({ top: 0, behavior: 'auto' });
+        }
+        return false;
     });
+
+    _loadMessagesChain = run.catch(() => false);
+    return run.catch(() => false);
 }
 
 export async function copyText(text, showToast = true) {
+    const str = String(text ?? '');
+    const isSafari = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox/i.test(navigator.userAgent);
+    const looksLikeScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(str);
     let ok = false;
-    if (navigator.clipboard && window.isSecureContext) { try { await navigator.clipboard.writeText(text); ok = true; } catch { } }
+    // Work around iPadOS/macOS Safari treating strings starting with "<word>:" (e.g. "CAESAR: ...") as URLs and percent-encoding them.
+    if (navigator.clipboard && window.isSecureContext && !(isSafari && looksLikeScheme)) {
+        try { await navigator.clipboard.writeText(str); ok = true; } catch { }
+    }
     if (!ok) {
         let ta = null;
         try {
-            ta = Object.assign(document.createElement('textarea'), { value: text });
+            ta = Object.assign(document.createElement('textarea'), { value: str });
             ta.setAttribute('readonly', '');
             ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
             document.body.appendChild(ta); ta.focus(); ta.select();
@@ -315,6 +468,8 @@ function defaultStickyUI() {
     };
 }
 
+const VALID_QR_BTN_STYLES = new Set(['', 'a', 'b', 'c', 'd', 'e', 'f', 'g']);
+
 function createDefaultWsSettings() {
     return {
         hlEnabled: false, hlRgb: WS_DEFAULT_HL_RGB, hlAlpha: WS_DEFAULT_HL_ALPHA,
@@ -326,6 +481,8 @@ function createDefaultWsSettings() {
         enhancedDelete: false,
         ignoreReasoningBlocks: false,
         translationSearchEnabled: false,
+        ctrlFChatSearch: false,
+        qrBtnStyle: '',
         sticky: defaultStickyUI(),
     };
 }
@@ -359,6 +516,8 @@ function loadWsSettings() {
             enhancedDelete: !!parsed.enhancedDelete,
             ignoreReasoningBlocks: !!parsed.ignoreReasoningBlocks,
             translationSearchEnabled: !!parsed.translationSearchEnabled,
+            ctrlFChatSearch: !!parsed.ctrlFChatSearch,
+            qrBtnStyle: VALID_QR_BTN_STYLES.has(parsed.qrBtnStyle) ? parsed.qrBtnStyle : '',
             sticky: {
                 rgb: validHex(parsed.sticky?.rgb, WS_DEFAULT_STICKY_RGB),
                 alpha: validAlpha(parsed.sticky?.alpha, WS_DEFAULT_STICKY_ALPHA),
@@ -395,6 +554,7 @@ export function resetSlashieLocalStorage() {
     applyWsHlColor();
     applyWsHlCurColor();
     applyWsIndexColor();
+    applyWsQrBtnStyle();
     return removedCount;
 }
 
@@ -414,6 +574,16 @@ export function applyWsHlCurColor() {
 export function applyWsIndexColor() {
     document.documentElement.style.setProperty('--ws-index-bg', hexAlphaToRgba(wsSettings.indexRgb, wsSettings.indexAlpha));
     document.documentElement.style.setProperty('--ws-index-font', wsSettings.indexFontColor || 'var(--ws-text)');
+}
+
+export function applyWsQrBtnStyle() {
+    if (typeof document === 'undefined' || !document.body) return;
+    const style = VALID_QR_BTN_STYLES.has(wsSettings.qrBtnStyle) ? wsSettings.qrBtnStyle : '';
+    if (!style) {
+        document.body.removeAttribute('data-ws-qr-style');
+    } else {
+        document.body.setAttribute('data-ws-qr-style', style);
+    }
 }
 
 // ── 패널 z-index 관리 (MRU 순서 기반) ─────────────────────────────────────────

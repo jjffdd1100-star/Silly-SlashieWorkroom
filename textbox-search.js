@@ -1,8 +1,14 @@
 // ─── textbox-search.js ──────────────────────────────────────────────────────
-// 텍스트박스(사용자 정의 CSS / 캐릭터 설명 / 첫 메시지 / 페르소나 / 로어북) 찾기 및 바꾸기.
+// 텍스트박스(사용자 정의 CSS / 캐릭터 설명 / 첫 메시지 / 페르소나 / 로어북 / 프롬프트 편집) 찾기 및 바꾸기.
 
 import { createPanel, getPanelBody, closePanel, centerOf, keepCenter, btn, inputBox, searchOptions, renderList } from './panel-ui.js';
 import { escapeHTML, applyFiller, applyWholeWord, maskTags, ESC_SPECIAL } from './utils.js';
+import {
+    loadTextboxSnapshots, getTextboxSnapshotSync,
+    saveTextboxSnapshot, deleteTextboxSnapshot,
+    resolveTextboxSnapshotContext, formatSnapshotTime,
+} from './textbox-snapshot.js';
+import { openDifferenceChoicePanel } from './difference.js';
 
 const GROUPS = [
     {
@@ -28,6 +34,11 @@ const GROUPS = [
     {
         key: 'worldEntry',
         selector: 'textarea[id^="world_entry_content_"]',
+        readOnly: false,
+    },
+    {
+        key: 'promptManagerEntry',
+        selector: '#completion_prompt_manager_popup_entry_form_prompt, textarea#completion_prompt_manager_popup_entry_form_prompt',
         readOnly: false,
     },
 ];
@@ -442,12 +453,17 @@ function runTextboxChange(panel, group, keyword, caseSensitive, ignoreSpace, who
 // ─── 플로팅 미니 버튼 (focusin/click 기반) ─────────────────────────────────
 
 const FLOAT_BTN_SIZE = 23;
-let _floatingBtn = null;
+const FLOAT_BAR_GAP = 4;
+const FLOAT_BAR_W = FLOAT_BTN_SIZE * 2 + FLOAT_BAR_GAP;
+let _floatingBtn = null; // 플로팅 액션 바 (#ws-tb-float-bar: 스냅샷 + 검색)
+let _snapBtn = null;
+let _searchBtn = null;
 let _floatingGroup = null;
 let _floatingTarget = null;
 let _hideTimeout = null;
 let _btnHovered = false;
 let _scrollFollowAttached = false;
+let _snapBusy = false;
 
 function findGroupForElement(el) {
     if (!el || (el.nodeType && el.nodeType !== 1) || el.tagName !== 'TEXTAREA') return null;
@@ -464,6 +480,7 @@ function findGroupForElement(el) {
         return GROUPS.find(g => g.key === 'firstMessage');
     }
     if (id === 'persona_description') return GROUPS.find(g => g.key === 'persona');
+    if (id === 'completion_prompt_manager_popup_entry_form_prompt') return GROUPS.find(g => g.key === 'promptManagerEntry');
     if (id.startsWith('world_entry_content_')) {
         return {
             key: 'worldEntry',
@@ -540,6 +557,7 @@ function getClipContainers(ta) {
         const isPanelContainer = el.classList.contains('drawer-content')
             || el.id === 'character_popup'
             || el.id === 'world_popup'
+            || el.id === 'completion_prompt_manager_popup'
             || el.classList.contains('popup');
         const clipY = isPanelContainer || CLIP_OVERFLOW_VALUES.has(cs.overflowY);
         const clipX = isPanelContainer || CLIP_OVERFLOW_VALUES.has(cs.overflowX);
@@ -602,21 +620,23 @@ function positionFloatingBtn(btn, ta, taRect = null, bounds = null) {
     }
 
     // 2) textarea 내부 우측 상단 모서리 목표 좌표 계산 (드로어/뷰포트 상하·좌우 가시 범위 내 클램프)
+    const barW = Math.max(FLOAT_BAR_W, Math.ceil(btn.offsetWidth || 0));
+    const barH = Math.max(FLOAT_BTN_SIZE, Math.ceil(btn.offsetHeight || 0));
     const { clipTop, clipBottom, clipLeft, clipRight } = bounds || getClipBounds(ta);
     const rawTop = Math.round(rect.top + 6);
     const clipMinTop = Math.round(clipTop + 6);
-    const clipMaxTop = Math.round(clipBottom - FLOAT_BTN_SIZE - 4);
+    const clipMaxTop = Math.round(clipBottom - barH - 4);
     let wantedTop = clipMinTop;
     if (clipMaxTop >= clipMinTop) {
-        const maxTop = Math.min(clipMaxTop, Math.round(rect.bottom - FLOAT_BTN_SIZE - 4));
+        const maxTop = Math.min(clipMaxTop, Math.round(rect.bottom - barH - 4));
         wantedTop = maxTop >= clipMinTop
             ? Math.max(clipMinTop, Math.min(rawTop, maxTop))
             : clipMinTop;
     }
 
-    const rawLeft = Math.round(rect.right - FLOAT_BTN_SIZE - 8);
+    const rawLeft = Math.round(rect.right - barW - 8);
     const clipMinLeft = Math.round(clipLeft + 6);
-    const clipMaxLeft = Math.round(clipRight - FLOAT_BTN_SIZE - 8);
+    const clipMaxLeft = Math.round(clipRight - barW - 8);
     let wantedLeft = clipMinLeft;
     if (clipMaxLeft >= clipMinLeft) {
         const minLeft = Math.max(clipMinLeft, Math.round(rect.left + 4));
@@ -625,10 +645,12 @@ function positionFloatingBtn(btn, ta, taRect = null, bounds = null) {
             : clipMaxLeft;
     }
 
-    // 3) Write-only 단계: 실제 값이 바뀔 때만 스타일 갱신
+    // 3) Write-only 단계: 실제 값이 바뀔 때만 스타일 갱신 (가로 너비/높이는 CSS flex-row에 위임)
     const nextTop = wantedTop + _fixedOffsetY;
     const nextLeft = wantedLeft + _fixedOffsetX;
     if (btn.style.position !== 'fixed') btn.style.position = 'fixed';
+    if (btn.style.width) btn.style.width = '';
+    if (btn.style.height) btn.style.height = '';
     if (_appliedTop !== nextTop) {
         btn.style.top = `${nextTop}px`;
         _appliedTop = nextTop;
@@ -637,9 +659,6 @@ function positionFloatingBtn(btn, ta, taRect = null, bounds = null) {
         btn.style.left = `${nextLeft}px`;
         _appliedLeft = nextLeft;
     }
-    const sizePx = `${FLOAT_BTN_SIZE}px`;
-    if (btn.style.width !== sizePx) btn.style.width = sizePx;
-    if (btn.style.height !== sizePx) btn.style.height = sizePx;
 }
 
 const syncFloatingNow = () => {
@@ -653,8 +672,10 @@ const syncFloatingNow = () => {
     }
     const taRect = _floatingTarget.getBoundingClientRect();
     const bounds = getClipBounds(_floatingTarget);
-    const minNeedY = Math.min(Math.max(4, taRect.height - 2), FLOAT_BTN_SIZE + 4);
-    const minNeedX = Math.min(Math.max(4, taRect.width - 2), FLOAT_BTN_SIZE + 6);
+    const curBarW = Math.max(FLOAT_BAR_W, Math.ceil(_floatingBtn.offsetWidth || 0));
+    const curBarH = Math.max(FLOAT_BTN_SIZE, Math.ceil(_floatingBtn.offsetHeight || 0));
+    const minNeedY = Math.min(Math.max(4, taRect.height - 2), curBarH + 4);
+    const minNeedX = Math.min(Math.max(4, taRect.width - 2), curBarW + 6);
     // 텍스트박스가 화면/컨테이너(상하·좌우) 가시 영역 밖으로 벗어났을 때 숨김
     if (taRect.width === 0 || taRect.height === 0
         || taRect.bottom <= bounds.clipTop + minNeedY
@@ -764,41 +785,187 @@ function hideFloatingBtn() {
     _floatingTarget = null;
 }
 
+function syncSnapBtnState(group = _floatingGroup, ta = _floatingTarget) {
+    if (!_snapBtn || !group || !ta) return;
+    const snapCtx = resolveTextboxSnapshotContext(group, ta);
+    const saved = snapCtx ? getTextboxSnapshotSync(snapCtx.key) : null;
+    if (saved) {
+        _snapBtn.classList.add('ws-tb-snap-saved');
+        _snapBtn.innerHTML = '<i class="fa-solid fa-folder-open"></i>';
+        const timeStr = formatSnapshotTime(saved.updatedAt || saved.savedAt);
+        const info = timeStr ? ` (${timeStr})` : '';
+        _snapBtn.title = `저장된 스냅샷 불러오기/비교 · ${snapCtx.label}${info}`;
+        _snapBtn.setAttribute('aria-label', '저장된 스냅샷 불러오기 및 비교');
+    } else {
+        _snapBtn.classList.remove('ws-tb-snap-saved');
+        _snapBtn.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i>';
+        const label = snapCtx?.label || '텍스트박스';
+        _snapBtn.title = `${label} 스냅샷 저장 (24시간 보관)`;
+        _snapBtn.setAttribute('aria-label', '현재 텍스트박스 스냅샷 저장');
+    }
+}
+
 function createFloatingBtn() {
-    const b = document.createElement('button');
-    b.id = 'ws-tb-float-btn';
-    b.type = 'button';
+    const bar = document.createElement('div');
+    bar.id = 'ws-tb-float-btn';
     // ST 드로어 닫힘 감지 화이트리스트(.popup) 클래스 부여
-    b.className = 'popup ws-tb-float-trigger';
-    b.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i>';
-    b.title = '텍스트 검색/수정';
-    b.setAttribute('aria-label', '텍스트 검색/수정');
+    bar.className = 'popup ws-tb-float-bar';
+
+    const snapBtn = document.createElement('button');
+    snapBtn.id = 'ws-tb-snap-btn';
+    snapBtn.type = 'button';
+    snapBtn.className = 'ws-tb-float-trigger ws-tb-snap-btn';
+    snapBtn.innerHTML = '<i class="fa-solid fa-cloud-arrow-down"></i>';
+    snapBtn.title = '스냅샷 저장 (24시간 보관)';
+    snapBtn.setAttribute('aria-label', '현재 텍스트박스 스냅샷 저장');
+
+    const searchBtn = document.createElement('button');
+    searchBtn.id = 'ws-tb-search-btn';
+    searchBtn.type = 'button';
+    searchBtn.className = 'ws-tb-float-trigger ws-tb-search-btn';
+    searchBtn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i>';
+    searchBtn.title = '텍스트 검색/수정';
+    searchBtn.setAttribute('aria-label', '텍스트 검색/수정');
+
+    bar.appendChild(snapBtn);
+    bar.appendChild(searchBtn);
+    _snapBtn = snapBtn;
+    _searchBtn = searchBtn;
 
     let _lastTriggerTime = 0;
-    function onTrigger(e) {
+    const stopAndMark = e => {
         if (e) {
             e.preventDefault();
             e.stopPropagation();
             if (e.stopImmediatePropagation) e.stopImmediatePropagation();
         }
-        const now = Date.now();
-        if (now - _lastTriggerTime < 300) return;
-        _lastTriggerTime = now;
+    };
 
+    function bindTrigger(btnEl, handler) {
+        const invoke = e => {
+            stopAndMark(e);
+            const now = Date.now();
+            if (now - _lastTriggerTime < 300) return;
+            _lastTriggerTime = now;
+            handler();
+        };
+        btnEl.addEventListener('click', invoke);
+        btnEl.addEventListener('touchend', e => { _btnHovered = false; invoke(e); }, { passive: false });
+    }
+
+    bindTrigger(searchBtn, () => {
         const grp = _floatingGroup;
         const tgt = _floatingTarget || (grp ? document.querySelector(grp.selector) : null);
         if (grp && tgt) {
             hideFloatingBtn();
             toggleTextboxPanel(grp, tgt);
         }
-    }
+    });
+
+    bindTrigger(snapBtn, async () => {
+        if (_snapBusy) return;
+        const grp = _floatingGroup;
+        const tgt = _floatingTarget || (grp ? document.querySelector(grp.selector) : null);
+        if (!grp || !tgt) return;
+
+        const snapCtx = resolveTextboxSnapshotContext(grp, tgt);
+        if (!snapCtx) return;
+
+        _snapBusy = true;
+        try {
+            await loadTextboxSnapshots();
+            const saved = getTextboxSnapshotSync(snapCtx.key);
+
+            if (!saved) {
+                await saveTextboxSnapshot(snapCtx, tgt.value ?? '');
+                syncSnapBtnState(grp, tgt);
+                if (typeof toastr !== 'undefined') {
+                    toastr.success(`"${snapCtx.label}" 스냅샷 저장 (24시간 보관)`, '', { timeOut: 2200 });
+                }
+                return;
+            }
+
+            const liveText = tgt.value ?? '';
+            const savedTime = formatSnapshotTime(saved.updatedAt || saved.savedAt);
+            const targetKey = snapCtx.key;
+            const targetLabel = snapCtx.label;
+            const grpRef = grp;
+            const tgtRef = tgt;
+
+            hideFloatingBtn();
+            openDifferenceChoicePanel({
+                titlePrefix: '스냅샷 비교',
+                label: targetLabel,
+                textA: saved.text ?? '',
+                textB: liveText,
+                labelA: savedTime ? `저장 데이터 (${savedTime})` : '저장 데이터',
+                labelB: '현재 데이터',
+                applyALabel: '저장 데이터 적용',
+                applyBLabel: '현재 데이터 적용',
+                onApply: (chosenText, side) => {
+                    const liveTa = tgtRef?.isConnected ? tgtRef : (grpRef ? document.querySelector(grpRef.selector) : null);
+                    if (!liveTa || !liveTa.isConnected) {
+                        if (typeof toastr !== 'undefined') {
+                            toastr.warning('대상 텍스트박스를 찾을 수 없습니다. 해당 화면을 연 뒤 다시 시도하세요.', '', { timeOut: 3200 });
+                        }
+                        return false;
+                    }
+                    if (grpRef?.key === 'promptManagerEntry') {
+                        const editArea = document.getElementById('completion_prompt_manager_popup_edit');
+                        if (editArea && getComputedStyle(editArea).display === 'none') {
+                            if (typeof toastr !== 'undefined') {
+                                toastr.warning('프롬프트 편집 창이 닫혀 있어 적용할 수 없습니다. 편집 창을 연 뒤 다시 시도하세요.', '', { timeOut: 3200 });
+                            }
+                            return false;
+                        }
+                    }
+                    if (liveTa.readOnly || liveTa.disabled) {
+                        if (typeof toastr !== 'undefined') {
+                            toastr.warning('현재 읽기 전용 상태라 적용할 수 없습니다.', '', { timeOut: 3000 });
+                        }
+                        return false;
+                    }
+                    liveTa.value = chosenText;
+                    try { liveTa.dispatchEvent(new Event('input', { bubbles: true })); } catch { }
+                    try { liveTa.dispatchEvent(new Event('change', { bubbles: true })); } catch { }
+                    if (typeof toastr !== 'undefined') {
+                        const baseMsg = `${side === 'A' ? '저장 데이터' : '현재 데이터'}를 적용했습니다.`;
+                        const msg = grpRef?.key === 'promptManagerEntry'
+                            ? `${baseMsg} 프롬프트 창 하단 저장 버튼으로 확정하세요.`
+                            : baseMsg;
+                        toastr.success(msg, '', { timeOut: grpRef?.key === 'promptManagerEntry' ? 3200 : 2200 });
+                    }
+                    return true;
+                },
+                onDeleteSaved: async () => {
+                    await deleteTextboxSnapshot(targetKey);
+                    if (_floatingTarget && _floatingBtn?.classList.contains('ws-tb-float-visible')) {
+                        syncSnapBtnState(_floatingGroup, _floatingTarget);
+                    }
+                    if (typeof toastr !== 'undefined') {
+                        toastr.info('저장된 스냅샷을 삭제했습니다.', '', { timeOut: 2200 });
+                    }
+                },
+                onKeepSaved: () => {
+                    if (_floatingTarget && _floatingBtn?.classList.contains('ws-tb-float-visible')) {
+                        syncSnapBtnState(_floatingGroup, _floatingTarget);
+                    }
+                },
+            });
+        } catch (err) {
+            console.error('[Slashie Snapshot] Action failed:', err);
+            if (typeof toastr !== 'undefined') {
+                toastr.error('스냅샷 작업 중 오류가 발생했습니다.', '', { timeOut: 3000 });
+            }
+        } finally {
+            _snapBusy = false;
+        }
+    });
 
     // 마우스/터치 다운 시 포커스 강탈 방지 및 ST 드로어 닫힘 전파 차단
     ['pointerdown', 'mousedown', 'touchstart'].forEach(evt => {
-        b.addEventListener(evt, e => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        bar.addEventListener(evt, e => {
+            stopAndMark(e);
             if (evt !== 'touchstart' && e.pointerType !== 'touch') {
                 _btnHovered = true;
             }
@@ -806,17 +973,15 @@ function createFloatingBtn() {
         }, { passive: false });
     });
 
-    // 클릭 / 터치 완료 시 트리거 (터치 취소 시 hover 상태 잔류 방지)
-    b.addEventListener('click', onTrigger);
-    b.addEventListener('touchend', e => { _btnHovered = false; onTrigger(e); }, { passive: false });
-    b.addEventListener('touchcancel', () => { _btnHovered = false; });
-    b.addEventListener('pointercancel', () => { _btnHovered = false; });
-    b.addEventListener('pointerup', e => { if (e.pointerType === 'touch') _btnHovered = false; });
+    // 터치 취소 시 hover 상태 잔류 방지
+    bar.addEventListener('touchcancel', () => { _btnHovered = false; });
+    bar.addEventListener('pointercancel', () => { _btnHovered = false; });
+    bar.addEventListener('pointerup', e => { if (e.pointerType === 'touch') _btnHovered = false; });
 
-    b.addEventListener('mouseenter', () => { _btnHovered = true; cancelHide(); });
-    b.addEventListener('mouseleave', () => { _btnHovered = false; });
+    bar.addEventListener('mouseenter', () => { _btnHovered = true; cancelHide(); });
+    bar.addEventListener('mouseleave', () => { _btnHovered = false; });
 
-    return b;
+    return bar;
 }
 
 function showFloatingBtn(group, ta) {
@@ -835,6 +1000,15 @@ function showFloatingBtn(group, ta) {
     if (_floatingTarget !== ta) resetPositionCache();
     _floatingGroup = group;
     _floatingTarget = ta;
+
+    syncSnapBtnState(group, ta);
+    loadTextboxSnapshots()
+        .then(() => {
+            if (_floatingTarget === ta && _floatingGroup === group && _floatingBtn?.classList.contains('ws-tb-float-visible')) {
+                syncSnapBtnState(group, ta);
+            }
+        })
+        .catch(() => { });
 
     _floatingBtn.style.visibility = '';
     _floatingBtn.style.pointerEvents = '';
@@ -867,7 +1041,18 @@ function attachFocusDelegate() {
             requestSyncFrame();
             return;
         }
+        if (e.target?.id === 'completion_prompt_manager_popup_entry_form_name'
+            || e.target?.getAttribute?.('name') === 'comment') {
+            if (_floatingTarget && _floatingBtn?.classList.contains('ws-tb-float-visible')) {
+                syncSnapBtnState(_floatingGroup, _floatingTarget);
+            }
+        }
         onUserActivate(e);
+    };
+    const onDocChange = () => {
+        if (_floatingTarget && _floatingBtn?.classList.contains('ws-tb-float-visible')) {
+            syncSnapBtnState(_floatingGroup, _floatingTarget);
+        }
     };
     const onDocFocusOut = e => {
         const group = findGroupForElement(e.target);
@@ -897,6 +1082,7 @@ function attachFocusDelegate() {
     document.addEventListener('pointerdown', onUserActivate, { passive: true });
     document.addEventListener('focusin', onUserActivate, { passive: true });
     document.addEventListener('input', onDocInput, { passive: true });
+    document.addEventListener('change', onDocChange, { passive: true });
     document.addEventListener('focusout', onDocFocusOut, { passive: true });
     document.addEventListener('pointerdown', onDocPointerDown, { passive: true });
     document.addEventListener('keydown', onDocKeyDown, { capture: true });
@@ -906,6 +1092,7 @@ function attachFocusDelegate() {
         document.removeEventListener('pointerdown', onUserActivate);
         document.removeEventListener('focusin', onUserActivate);
         document.removeEventListener('input', onDocInput);
+        document.removeEventListener('change', onDocChange);
         document.removeEventListener('focusout', onDocFocusOut);
         document.removeEventListener('pointerdown', onDocPointerDown);
         document.removeEventListener('keydown', onDocKeyDown, { capture: true });
@@ -915,6 +1102,7 @@ function attachFocusDelegate() {
 export function initTextboxSearch() {
     if (window._wsTextboxSearch) window._wsTextboxSearch();
 
+    loadTextboxSnapshots().catch(() => { });
     const detachListeners = attachFocusDelegate();
 
     const ctx = typeof SillyTavern !== 'undefined' ? SillyTavern.getContext?.() : null;
@@ -946,6 +1134,8 @@ export function initTextboxSearch() {
             _floatingBtn.remove();
             _floatingBtn = null;
         }
+        _snapBtn = null;
+        _searchBtn = null;
         window._wsTextboxSearch = null;
     };
 }
