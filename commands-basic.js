@@ -20,7 +20,7 @@ import { resetStickyUI } from './sticky.js';
 import { refreshEnhancedDeleteObserver } from './enhanced-delete.js';
 import { closeEditModePanel } from './edit-settings.js';
 import { syncAllBaselines } from './restore.js';
-import { createMessageEnumProvider } from './slash-autocomplete.js';
+import { commonEnumProviders } from '/scripts/slash-commands/SlashCommandCommonEnumsProvider.js';
 
 // ─── 이동 엔진 (reload 없이 배열+DOM 직접 패치) ──────────────────────────────
 async function ensureRangeLoaded(minIdx, maxIdx) {
@@ -169,8 +169,7 @@ const SLASHIE_COMMAND_CATEGORIES = [
         items: [
             { cmd: '/edit', desc: 'Slashie 세부 설정(검색·하이라이트·빠른 답장 버튼 모양 등) 패널 열기/닫기' },
             { cmd: '/slashie', desc: 'Slashie 슬래시 커맨드 목록 보기' },
-            { cmd: '/deletelocalStorage', desc: '브라우저 localStorage를 그룹별로 조회하고 불필요한 확장 찌꺼기 삭제' },
-            { cmd: '/deleteSlashielocalStorage', desc: '브라우저 localStorage 내 Slashie 데이터 즉시 삭제 및 기본값 초기화' },
+            { cmd: '/deletelocalStorage', desc: '브라우저 localStorage를 그룹별로 조회하고 불필요한 데이터(Slashie 포함) 삭제' },
         ],
     },
 ];
@@ -274,12 +273,12 @@ export function registerBasicCommands() {
     }
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'collapse', helpString: 'Wrap message(s) in details tag. Usage: /collapse 2 or /collapse 2-5',
+        name: 'collapse', helpString: 'Wrap message(s) in details tag.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index or range',
             typeList: [ARGUMENT_TYPE.STRING],
             isRequired: true,
-            enumProvider: createMessageEnumProvider({ allowRange: true }),
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: async (_a, value) => {
             const idxs = parseRange(value); if (!idxs) return '';
@@ -353,12 +352,12 @@ export function registerBasicCommands() {
     }
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'expand', helpString: 'Unwrap message(s) from details tag. Usage: /expand 2 or /expand 2-5',
+        name: 'expand', helpString: 'Unwrap message(s) from details tag.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index or range',
             typeList: [ARGUMENT_TYPE.STRING],
             isRequired: true,
-            enumProvider: createMessageEnumProvider({ allowRange: true }),
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: async (_a, value) => {
             const idxs = parseRange(value); if (!idxs) return '';
@@ -492,12 +491,12 @@ export function registerBasicCommands() {
     }));
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'goto', helpString: 'Scroll to message by index. Usage: /goto 5',
+        name: 'goto', helpString: 'Scroll to message by index.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index',
             typeList: [ARGUMENT_TYPE.NUMBER],
             isRequired: true,
-            enumProvider: createMessageEnumProvider({ allowRange: false }),
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: async (_a, value) => {
             const idx = parseInt(value, 10); if (isNaN(idx)) return '';
@@ -510,20 +509,20 @@ export function registerBasicCommands() {
 
     // ─── /move ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'move', helpString: 'Move message(s) to target index. Usage: /move 2 10',
+        name: 'move', helpString: 'Move message(s) to target index.',
         splitUnnamedArgument: true,
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
                 description: 'Source index or range (e.g. 2 or 2-5)',
                 typeList: [ARGUMENT_TYPE.STRING],
                 isRequired: true,
-                enumProvider: createMessageEnumProvider({ allowRange: true }),
+                enumProvider: commonEnumProviders.messages(),
             }),
             SlashCommandArgument.fromProps({
                 description: 'Target message index',
                 typeList: [ARGUMENT_TYPE.NUMBER],
                 isRequired: true,
-                enumProvider: createMessageEnumProvider({ allowRange: false, includeEndTarget: true }),
+                enumProvider: commonEnumProviders.messages({ allowIdAfter: true }),
             }),
         ],
         callback: async (_a, value) => {
@@ -567,12 +566,12 @@ export function registerBasicCommands() {
 
     // ─── /clip ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'clip', helpString: 'Copy messages, text, or selection to clipboard. Usage: /clip, /clip 2, /clip 2-5',
+        name: 'clip', helpString: 'Copy messages, text, or selection to clipboard.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index, range, or literal text. Omit for selection/input/full chat.',
             typeList: [ARGUMENT_TYPE.STRING],
-            isRequired: false,
-            enumProvider: createMessageEnumProvider({ allowRange: true }),
+            isRequired: true,
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: async (_a, value) => {
             const trimmed = String(value ?? '').trim();
@@ -615,12 +614,12 @@ export function registerBasicCommands() {
 
     // ─── /word ────────────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'word', helpString: 'Count characters and tokens. Usage: /word, /word 2, /word 2-5',
+        name: 'word', helpString: 'Count characters, words, and tokens.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index or range. Omit for full chat.',
             typeList: [ARGUMENT_TYPE.STRING],
-            isRequired: false,
-            enumProvider: createMessageEnumProvider({ allowRange: true }),
+            isRequired: true,
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: async (_a, value) => {
             const trimmed = String(value ?? '').trim();
@@ -676,15 +675,15 @@ export function registerBasicCommands() {
             CORE_EXACT.has(lower)
             || /^(sillytavern|accountstorage|account_|user_|st_|csrf|auth)/.test(lower)
         ) {
-            return { name: 'SillyTavern 코어 (주의)', isCore: true };
+            return { name: 'SillyTavern 코어 (주의)', isCore: true, isSlashie: false };
         }
-        if (/^(ws_|slashie)/.test(lower)) return { name: 'Slashie', isCore: false };
-        if (/^stwii/.test(lower)) return { name: 'WorldInfoInfo', isCore: false };
-        if (/^(mb_|memorybook)/.test(lower)) return { name: 'MemoryBooks', isCore: false };
+        if (/^(ws[-_]|slashie)/.test(lower)) return { name: 'Slashie', isCore: false, isSlashie: true };
+        if (/^stwii/.test(lower)) return { name: 'WorldInfoInfo', isCore: false, isSlashie: false };
+        if (/^(mb_|memorybook)/.test(lower)) return { name: 'MemoryBooks', isCore: false, isSlashie: false };
 
         const match = k.match(/^([A-Za-z0-9]{2,24})[_\-:.]/);
-        if (match) return { name: match[1], isCore: false };
-        return { name: '기타 (단독 키)', isCore: false };
+        if (match) return { name: match[1], isCore: false, isSlashie: false };
+        return { name: '기타 (단독 키)', isCore: false, isSlashie: false };
     }
 
     function openLocalStorageManagerPanel() {
@@ -730,7 +729,7 @@ export function registerBasicCommands() {
 
                 const g = groupLocalStorageKey(key);
                 if (!groupsMap.has(g.name)) {
-                    groupsMap.set(g.name, { name: g.name, isCore: g.isCore, bytes: 0, items: [] });
+                    groupsMap.set(g.name, { name: g.name, isCore: g.isCore, isSlashie: Boolean(g.isSlashie), bytes: 0, items: [] });
                 }
                 const grp = groupsMap.get(g.name);
                 grp.bytes += bytes;
@@ -769,15 +768,18 @@ export function registerBasicCommands() {
                 const coreBadge = grp.isCore
                     ? `<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(248,113,113,0.16);color:#fca5a5;border:1px solid rgba(248,113,113,0.38);">코어</span>`
                     : '';
+                const slashieBadge = grp.isSlashie
+                    ? `<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--SmartThemeQuoteColor,#60a5fa) 18%,transparent);color:var(--SmartThemeQuoteColor,#60a5fa);border:1px solid color-mix(in srgb,var(--SmartThemeQuoteColor,#60a5fa) 42%,transparent);">Slashie</span>`
+                    : '';
 
                 return `
                     <details style="border:1px solid var(--ws-border);border-radius:6px;padding:7px 10px;background:var(--ws-panel2);">
                         <summary style="display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;user-select:none;">
                             <i class="fa-solid fa-folder" style="font-size:12px;color:var(--SmartThemeQuoteColor,inherit);flex-shrink:0;"></i>
                             <span style="flex:1 1 auto;min-width:0;font-size:12px;font-weight:600;word-break:break-word;">${escapeHTML(grp.name)}</span>
-                            ${coreBadge}
+                            ${coreBadge}${slashieBadge}
                             <span style="font-family:monospace;font-size:11px;color:var(--ws-text2);white-space:nowrap;">${grp.items.length} · ${formatBytes(grp.bytes)}</span>
-                            <button type="button" class="ws-ls-del-grp" data-grp="${escapeHTML(grp.name)}" data-core="${grp.isCore ? '1' : '0'}" style="flex:0 0 auto;border:1px solid var(--ws-border);border-radius:4px;background:transparent;color:var(--ws-text2);padding:2px 7px;font-size:11px;cursor:pointer;">삭제</button>
+                            <button type="button" class="ws-ls-del-grp" data-grp="${escapeHTML(grp.name)}" data-core="${grp.isCore ? '1' : '0'}" data-slashie="${grp.isSlashie ? '1' : '0'}" style="flex:0 0 auto;border:1px solid var(--ws-border);border-radius:4px;background:transparent;color:var(--ws-text2);padding:2px 7px;font-size:11px;cursor:pointer;">삭제</button>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
                             ${rowsHtml}
@@ -809,15 +811,28 @@ export function registerBasicCommands() {
                     e.stopPropagation();
                     const grpName = btn.getAttribute('data-grp');
                     const isCore = btn.getAttribute('data-core') === '1';
+                    const isSlashie = btn.getAttribute('data-slashie') === '1';
                     const targetGrp = groups.find(g => g.name === grpName);
                     if (!targetGrp) return;
                     if (isCore && !window.confirm(`SillyTavern 코어 키 ${targetGrp.items.length}개를 정말 삭제할까요? (언어/테마/잠금 상태 등이 초기화될 수 있습니다)`)) {
                         return;
                     }
-                    for (const item of targetGrp.items) {
-                        localStorage.removeItem(item.key);
+                    if (isSlashie) {
+                        resetSlashieLocalStorage();
+                        resetStickyUI();
+                        closeEditModePanel();
+                        closePanel('ws-hidden-panel');
+                        closePanel('ws-convert-panel');
+                        document.body.classList.remove('ws-dell-active', 'ws-dell-range');
+                        refreshEnhancedDeleteObserver();
+                        document.getElementById('ws-restore-panel')?._wsRender?.();
+                        toastr.success(`Slashie (${targetGrp.items.length}개 키) 초기화 및 삭제됨`, '', { timeOut: 2200 });
+                    } else {
+                        for (const item of targetGrp.items) {
+                            localStorage.removeItem(item.key);
+                        }
+                        toastr.success(`${grpName} (${targetGrp.items.length}개 키) 삭제됨`, '', { timeOut: 2200 });
                     }
-                    toastr.success(`${grpName} (${targetGrp.items.length}개 키) 삭제됨`, '', { timeOut: 2200 });
                     render();
                 });
             });
@@ -840,27 +855,9 @@ export function registerBasicCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'deletelocalStorage',
         aliases: ['deletelocalstorage', 'localstorage'],
-        helpString: 'Open grouped browser localStorage viewer and cleaner.',
+        helpString: 'Open grouped browser localStorage viewer and cleaner (incl. Slashie reset).',
         callback: () => {
             openLocalStorageManagerPanel();
-            return '';
-        },
-    }));
-
-    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'deleteSlashielocalStorage',
-        aliases: ['deleteslashielocalstorage'],
-        helpString: 'Delete all Slashie data in browser localStorage and reset settings to defaults.',
-        callback: () => {
-            resetSlashieLocalStorage();
-            resetStickyUI();
-            closeEditModePanel();
-            closePanel('ws-hidden-panel');
-            closePanel('ws-convert-panel');
-            document.body.classList.remove('ws-dell-active', 'ws-dell-range');
-            refreshEnhancedDeleteObserver();
-            document.getElementById('ws-restore-panel')?._wsRender?.();
-            toastr.success('Slashie 로컬 스토리지를 즉시 초기화했습니다.', '', { timeOut: 2500 });
             return '';
         },
     }));

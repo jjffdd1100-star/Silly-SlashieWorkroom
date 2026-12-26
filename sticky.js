@@ -67,10 +67,15 @@ async function copyCodeToClipboard(text) {
 }
 
 // 마크다운(코드블럭, 제목, 목록, 취소선, 볼드, 이탤릭, 인라인 코드) + 안전한 인라인 HTML 렌더링
-const SAFE_INLINE_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'del', 'mark', 'br', 'small', 'sub', 'sup', 'span']);
+const SAFE_INLINE_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'del', 'mark', 'br', 'small', 'sub', 'sup', 'span', 'tt']);
 
 function escapeAttrValue(v) {
     return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function isSafeUrl(url) {
+    const u = String(url ?? '').trim();
+    return /^(?:https?:\/\/|\/)/i.test(u);
 }
 
 function renderInlineMarkdown(line) {
@@ -83,7 +88,17 @@ function renderInlineMarkdown(line) {
     // 1) 인라인 코드 보호
     let s = line.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code class="ws-sticky-inline-code">${escapeHTML(code)}</code>`));
 
-    // 2) 안전한 인라인 HTML 태그만 허용 (on* 속성 및 위험 스타일 제거)
+    // 2) 이미지 ![alt](url) 및 링크 [text](url) 보호
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, alt, url) => {
+        if (!isSafeUrl(url)) return full;
+        return stash(`<img class="ws-md-img" src="${escapeAttrValue(url)}" alt="${escapeAttrValue(alt)}" loading="lazy" />`);
+    });
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, url) => {
+        if (!isSafeUrl(url)) return full;
+        return stash(`<a class="ws-md-link" href="${escapeAttrValue(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(label)}</a>`);
+    });
+
+    // 3) 안전한 인라인 HTML 태그만 허용 (on* 속성 및 위험 스타일 제거)
     s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>/g, (full, slash, rawTag, attrs) => {
         const tag = rawTag.toLowerCase();
         if (!SAFE_INLINE_TAGS.has(tag)) return escapeHTML(full);
@@ -104,15 +119,17 @@ function renderInlineMarkdown(line) {
         return stash(`<${tag}${safeAttrs}>`);
     });
 
-    // 3) 나머지 텍스트 이스케이프
+    // 4) 나머지 텍스트 이스케이프
     s = escapeHTML(s);
 
-    // 4) 인라인 마크다운
+    // 5) 인라인 마크다운 (SillyTavern 본문 규칙 호환)
+    s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*\\])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    s = s.replace(/__([^_\n]+)__/g, '<u>$1</u>');
     s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 
-    // 5) 플레이스홀더 복원
+    // 6) 플레이스홀더 복원
     return s.replace(/\u0000WSINL(\d+)\u0000/g, (_, i) => tokens[Number(i)] ?? '');
 }
 
@@ -135,12 +152,16 @@ function renderStickyMarkdown(raw) {
             out.push(line);
             continue;
         }
-        if (/^###\s+/.test(line)) {
-            out.push(`<div class="ws-md-h3">${renderInlineMarkdown(line.replace(/^###\s+/, ''))}</div>`);
-        } else if (/^##\s+/.test(line)) {
-            out.push(`<div class="ws-md-h2">${renderInlineMarkdown(line.replace(/^##\s+/, ''))}</div>`);
-        } else if (/^#\s+/.test(line)) {
-            out.push(`<div class="ws-md-h1">${renderInlineMarkdown(line.replace(/^#\s+/, ''))}</div>`);
+        if (/^\s*(?:---+|\*\*\*+|===+)\s*$/.test(line)) {
+            out.push('<hr class="ws-md-hr" />');
+        } else if (/^>\s*(.+)$/.test(line)) {
+            out.push(`<blockquote class="ws-md-quote">${renderInlineMarkdown(line.replace(/^>\s*/, ''))}</blockquote>`);
+        } else if (/^###(?!#)\s*(.+)$/.test(line)) {
+            out.push(`<div class="ws-md-h3">${renderInlineMarkdown(line.replace(/^###\s*/, ''))}</div>`);
+        } else if (/^##(?!#)\s*(.+)$/.test(line)) {
+            out.push(`<div class="ws-md-h2">${renderInlineMarkdown(line.replace(/^##\s*/, ''))}</div>`);
+        } else if (/^#(?!#)\s*(.+)$/.test(line)) {
+            out.push(`<div class="ws-md-h1">${renderInlineMarkdown(line.replace(/^#\s*/, ''))}</div>`);
         } else {
             const checkMatch = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$/);
             if (checkMatch) {
@@ -844,43 +865,10 @@ function injectStickypadCSS() {
         #ws-stickypad-panel .ws-sp-tool-sep {
             width: 1px; height: 14px; background: #e6e3da; margin: 0 2px;
         }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-h1 {
-            font-size: 1.32em; font-weight: 800; margin: 0.45em 0 0.25em; line-height: 1.35; color: #23211d;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-h2 {
-            font-size: 1.15em; font-weight: 700; margin: 0.4em 0 0.2em; line-height: 1.35; color: #2c2a25;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-h3 {
-            font-size: 1.03em; font-weight: 700; margin: 0.35em 0 0.15em; line-height: 1.35; color: #37352f;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-p {
-            margin: 0.08em 0;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-blank {
-            height: 0.65em;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-li {
-            display: flex; align-items: flex-start; gap: 6px; margin: 0.12em 0;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-bullet {
-            flex: 0 0 auto; color: #78756c; font-weight: 700; line-height: 1.65;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-li-body {
-            flex: 1 1 auto; min-width: 0;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-check {
-            display: flex; align-items: flex-start; gap: 7px; margin: 0.14em 0;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-checkbox {
-            flex: 0 0 auto; margin: 4px 0 0; cursor: pointer; accent-color: #d4a72c;
-            width: 14px; height: 14px;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-check-body {
-            flex: 1 1 auto; min-width: 0;
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-md-check-body.is-done {
-            text-decoration: line-through; opacity: 0.55;
-        }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-h1 { color: #23211d; }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-h2 { color: #2c2a25; }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-h3 { color: #37352f; }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-bullet { color: #78756c; opacity: 1; }
         #ws-stickypad-panel .ws-sp-findbar {
             display: none; align-items: center; gap: 6px;
             padding: 4px 8px; border-radius: 8px;
@@ -927,29 +915,21 @@ function injectStickypadCSS() {
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             user-select: none;
         }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-hr { border-top-color: #dfdcd2; }
+        #ws-stickypad-panel .ws-sp-preview .ws-md-quote {
+            background: #f6f5f2; color: #55524c; opacity: 1;
+        }
         #ws-stickypad-panel .ws-sp-preview .ws-sticky-inline-code {
-            background: #f1efe9; border: 1px solid #e4e1d8; border-radius: 5px;
-            padding: 1px 5px; font-size: 0.88em;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            background: #f1efe9; border-color: #e4e1d8;
         }
         #ws-stickypad-panel .ws-sp-preview .ws-sticky-codeblock {
-            position: relative; background: #f6f4ee; border: 1px solid #e4e1d8;
-            border-radius: 10px; margin: 0.55em 0; padding: 10px 38px 10px 12px;
-            overflow-x: auto; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.02);
-        }
-        #ws-stickypad-panel .ws-sp-preview .ws-sticky-codeblock pre {
-            margin: 0; background: transparent; border: none; padding: 0;
+            background: #f6f4ee; border-color: #e4e1d8;
         }
         #ws-stickypad-panel .ws-sp-preview .ws-sticky-codeblock code {
-            background: transparent; padding: 0; white-space: pre-wrap; word-break: break-word;
-            font-size: 0.88em; line-height: 1.55;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             color: #2f2d28;
         }
         #ws-stickypad-panel .ws-sp-preview .ws-sticky-code-copy {
-            position: absolute; top: 6px; right: 6px; background: rgba(0, 0, 0, 0.06); border: none;
-            border-radius: 6px; width: 24px; height: 24px; cursor: pointer; color: #5a574f;
-            display: inline-flex; align-items: center; justify-content: center; font-size: 11px; padding: 0;
+            background: rgba(0, 0, 0, 0.06); color: #5a574f;
         }
         #ws-stickypad-panel .ws-sp-preview .ws-sticky-code-copy:hover {
             background: rgba(0, 0, 0, 0.14); color: #2f2d28;

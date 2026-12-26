@@ -249,7 +249,6 @@ export function openEditModePanel() {
         { key: 'c', icon: 'fa-solid fa-copy',                title: '쿠션 키캡 (다시 클릭하면 기본 테마로 복원)' },
         { key: 'b', icon: 'fa-solid fa-file-lines',          title: '심플 네모 (다시 클릭하면 기본 테마로 복원)' },
         { key: 'a', icon: 'fa-solid fa-pen-to-square',       title: '스티치 모양 (다시 클릭하면 기본 테마로 복원)' },
-        { key: 'f', icon: 'fa-solid fa-wand-magic-sparkles', title: '에어캡 모양 (다시 클릭하면 기본 테마로 복원)' },
         { key: 'e', icon: 'fa-solid fa-bookmark',            title: '하트 모양 SVG (다시 클릭하면 기본 테마로 복원)' },
         { key: 'g', icon: 'fa-solid fa-cookie-bite',         title: '쿠키 모양 (다시 클릭하면 기본 테마로 복원)' },
     ];

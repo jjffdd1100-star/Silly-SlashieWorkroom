@@ -364,7 +364,7 @@ export function runChange(keyword, caseSensitive, ignoreSpace, wholeWord = false
 
 export function registerFindsChangeCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'finds', helpString: 'Search messages in chat. Usage: /finds',
+        name: 'finds', helpString: 'Search messages in chat.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Search keyword (omit to type in popup)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
         callback: (_a, value) => {
             const rawVal = String(value || '').trim();
@@ -375,7 +375,7 @@ export function registerFindsChangeCommands() {
     }));
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'change', helpString: 'Find and replace messages in chat. Usage: /change',
+        name: 'change', helpString: 'Find and replace messages in chat.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'Search keyword (omit to type in popup)', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
         callback: (_a, value) => {
             const rawVal = String(value || '').trim();

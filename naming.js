@@ -9,7 +9,7 @@ import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
 import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
 import { copyText } from './state.js';
-import { makeEnumVal } from './slash-autocomplete.js';
+import { SlashCommandEnumValue, enumTypes } from '/scripts/slash-commands/SlashCommandEnumValue.js';
 import { KR_SURNAME_RECOMMEND_SAMPLES } from './naming-data.js';
 import {
     generateNameResult,
@@ -774,21 +774,19 @@ function openNamingPanel(forceOpen = false) {
 export function registerNamingCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'naming',
-        helpString: 'Open offline name generator, Korean surname matcher, & English nickname lookup. Usage: /naming [kr|en|성 추천|한글이름]',
+        helpString: 'Open offline name generator & nickname lookup.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
-            description: 'Language (kr, en), 성 추천, or Korean given name (optional)',
+            description: 'Language (kr or en, optional)',
             typeList: [ARGUMENT_TYPE.STRING],
-            isRequired: false,
+            isRequired: true,
             enumList: [
-                makeEnumVal('kr', '한국어 이름 랜덤 생성'),
-                makeEnumVal('en', '영어 이름 · 애칭 생성/검색'),
-                makeEnumVal('성 추천', '한글 이름에 어울리는 성씨 추천'),
+                new SlashCommandEnumValue('kr', '한국어 이름 랜덤 생성', enumTypes.enum, '◊'),
+                new SlashCommandEnumValue('en', '영어 이름 · 애칭 생성/검색', enumTypes.enum, '◊'),
             ],
         })],
         callback: (_a, value) => {
             const raw = String(value ?? '').trim();
             const arg = raw.toLowerCase();
-            const compact = raw.replace(/\s+/g, '');
             let forceOpen = false;
 
             if (arg === 'en' || arg === 'eng' || arg === 'english' || arg === '영어') {
@@ -800,19 +798,6 @@ export function registerNamingCommands() {
                 _namingState.lang = 'kr';
                 _namingState.subMode = normalizeSubMode('kr', _namingState.lastSubMode.kr || _namingState.subMode);
                 _namingState.currentName.kr = '';
-                forceOpen = true;
-            } else if (arg === '성 추천' || compact === '성추천' || arg === 'kr-surname' || arg === 'surname-match') {
-                _namingState.lang = 'kr';
-                _namingState.subMode = 'surname_match';
-                _namingState.lastSubMode.kr = 'surname_match';
-                forceOpen = true;
-            } else if (/^[가-힣]{1,3}$/.test(compact)) {
-                _namingState.lang = 'kr';
-                _namingState.subMode = 'surname_match';
-                _namingState.lastSubMode.kr = 'surname_match';
-                _namingState.surnameQuery = compact;
-                _namingState.surnameShown = [];
-                _namingState.krGivenDirtyForMatch = false;
                 forceOpen = true;
             }
 

@@ -11,7 +11,7 @@ import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/Sla
 import { createPanel, getPanelBody, closePanel, getViewportBounds } from './panel-ui.js';
 import { raiseToTopHigh, getChat, editMessage } from './state.js';
 import { escapeHTML } from './utils.js';
-import { createMessageEnumProvider } from './slash-autocomplete.js';
+import { commonEnumProviders } from '/scripts/slash-commands/SlashCommandCommonEnumsProvider.js';
 
 const PANEL_ID = 'ws-diff-panel';
 const MIN_PANEL_W = 460;
@@ -2110,21 +2110,21 @@ export function registerDifferenceCommands() {
     }
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'difference',
-        helpString: 'Open side-by-side text difference and similarity inspection panel. Usage: /difference [msg1] [msg2] (e.g. 21 24, 21-1 21-3, or 7)',
+        helpString: 'Compare two messages, swipes, or texts side by side.',
         splitUnnamedArgument: true,
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
                 description: 'First message index/swipe (e.g. 21 or 21-1) or text',
                 typeList: [ARGUMENT_TYPE.STRING],
-                isRequired: false,
-                enumProvider: createMessageEnumProvider({ allowSwipeDash: true }),
+                isRequired: true,
+                enumProvider: commonEnumProviders.messages(),
             }),
             SlashCommandArgument.fromProps({
                 description: 'Second message index/swipe (e.g. 24 or 21-3)',
                 typeList: [ARGUMENT_TYPE.STRING],
-                isRequired: false,
+                isRequired: true,
                 acceptsMultiple: true,
-                enumProvider: createMessageEnumProvider({ allowSwipeDash: true }),
+                enumProvider: commonEnumProviders.messages(),
             }),
         ],
         callback: (_a, value) => {

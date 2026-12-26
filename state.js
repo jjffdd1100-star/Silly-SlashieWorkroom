@@ -468,7 +468,7 @@ function defaultStickyUI() {
     };
 }
 
-const VALID_QR_BTN_STYLES = new Set(['', 'a', 'b', 'c', 'd', 'e', 'f', 'g']);
+const VALID_QR_BTN_STYLES = new Set(['', 'a', 'b', 'c', 'd', 'e', 'g']);
 
 function createDefaultWsSettings() {
     return {

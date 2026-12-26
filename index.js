@@ -33,7 +33,6 @@ import { registerNamingCommands } from './naming.js';
 import { registerRestoreCommand, initRestoreWatcher } from './restore.js';
 import { initUiGuards } from './ui-guards.js';
 import { initQrSubmenuPortal } from './qr-submenu-portal.js';
-import { initGlobalSlashAutoComplete } from './slash-autocomplete.js';
 
 // ─── Panel CSS ────────────────────────────────────────────────────────────
 function injectThemeCSS() {
@@ -427,31 +426,101 @@ function injectThemeCSS() {
             color: inherit;
             font: inherit;
             line-height: 1.5;
-            white-space: pre-wrap;
+            white-space: normal;
             word-break: break-word;
         }
-        #ws-sticky-panel .ws-sticky-preview .ws-sticky-codeblock {
+        /* Shared </> Markdown preview styles (/sticky & /stickypad) */
+        .ws-sticky-preview .ws-md-h1 {
+            font-size: 1.32em; font-weight: 800; margin: 0.45em 0 0.25em; line-height: 1.35;
+        }
+        .ws-sticky-preview .ws-md-h2 {
+            font-size: 1.15em; font-weight: 700; margin: 0.4em 0 0.2em; line-height: 1.35;
+        }
+        .ws-sticky-preview .ws-md-h3 {
+            font-size: 1.03em; font-weight: 700; margin: 0.35em 0 0.15em; line-height: 1.35;
+        }
+        .ws-sticky-preview .ws-md-p {
+            margin: 0.08em 0;
+        }
+        .ws-sticky-preview .ws-md-blank {
+            height: 0.65em;
+        }
+        .ws-sticky-preview .ws-md-li {
+            display: flex; align-items: flex-start; gap: 6px; margin: 0.12em 0;
+        }
+        .ws-sticky-preview .ws-md-bullet {
+            flex: 0 0 auto; opacity: 0.68; font-weight: 700; line-height: 1.55;
+        }
+        .ws-sticky-preview .ws-md-li-body {
+            flex: 1 1 auto; min-width: 0;
+        }
+        .ws-sticky-preview .ws-md-check {
+            display: flex; align-items: flex-start; gap: 7px; margin: 0.14em 0;
+        }
+        .ws-sticky-preview .ws-md-checkbox {
+            flex: 0 0 auto; margin: 4px 0 0; cursor: pointer; accent-color: #d4a72c;
+            width: 14px; height: 14px;
+        }
+        .ws-sticky-preview .ws-md-check-body {
+            flex: 1 1 auto; min-width: 0;
+        }
+        .ws-sticky-preview .ws-md-check-body.is-done {
+            text-decoration: line-through; opacity: 0.55;
+        }
+        .ws-sticky-preview .ws-md-hr {
+            border: none; border-top: 1px solid rgba(0, 0, 0, 0.16); margin: 0.7em 0;
+        }
+        .ws-sticky-preview .ws-md-quote {
+            margin: 0.35em 0; padding: 5px 11px;
+            border-left: 3px solid #c8c5bd;
+            background: rgba(0, 0, 0, 0.045); border-radius: 0 6px 6px 0;
+            color: inherit; opacity: 0.88;
+        }
+        .ws-sticky-preview .ws-md-link {
+            color: #2563eb; text-decoration: underline; word-break: break-all;
+        }
+        .ws-sticky-preview .ws-md-img {
+            max-width: 100%; height: auto; border-radius: 8px;
+            margin: 0.35em 0; display: block;
+        }
+        .ws-sticky-preview .ws-sticky-inline-code {
+            background: rgba(0, 0, 0, 0.06); border: 1px solid rgba(0, 0, 0, 0.09); border-radius: 5px;
+            padding: 1px 5px; font-size: 0.88em;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        .ws-sticky-preview .ws-sticky-codeblock {
             position: relative;
-            background: rgba(0,0,0,0.06);
-            border: 1px solid rgba(0,0,0,0.09);
-            border-radius: 8px;
-            margin: 0.6em 0;
-            padding: 10px 36px 10px 12px;
+            background: rgba(0, 0, 0, 0.06);
+            border: 1px solid rgba(0, 0, 0, 0.09);
+            border-radius: 10px;
+            margin: 0.55em 0;
+            padding: 10px 38px 10px 12px;
             overflow-x: auto;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-            box-shadow: inset 0 1px 3px rgba(0,0,0,0.02);
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.02);
         }
-        #ws-sticky-panel .ws-sticky-preview .ws-sticky-codeblock code {
-            background: transparent; padding: 0; white-space: pre; font-size: 0.88em; font-family: inherit;
+        .ws-sticky-preview .ws-sticky-codeblock pre {
+            margin: 0 !important; background: transparent !important;
+            background-color: transparent !important;
+            border: none !important; box-shadow: none !important;
+            outline: none !important; border-radius: 0 !important;
+            padding: 0 !important;
         }
-        #ws-sticky-panel .ws-sticky-preview .ws-sticky-code-copy {
-            position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.08); border: none;
+        .ws-sticky-preview .ws-sticky-codeblock code {
+            background: transparent !important; background-color: transparent !important;
+            border: none !important; box-shadow: none !important;
+            outline: none !important; border-radius: 0 !important;
+            padding: 0 !important; white-space: pre-wrap; word-break: break-word;
+            font-size: 0.88em; line-height: 1.55;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        .ws-sticky-preview .ws-sticky-code-copy {
+            position: absolute; top: 6px; right: 6px; background: rgba(0, 0, 0, 0.08); border: none;
             border-radius: 6px; width: 24px; height: 24px; cursor: pointer; color: inherit;
-            display: flex; align-items: center; justify-content: center; font-size: 11px; padding: 0;
+            display: inline-flex; align-items: center; justify-content: center; font-size: 11px; padding: 0;
             transition: all 0.15s;
         }
-        #ws-sticky-panel .ws-sticky-preview .ws-sticky-code-copy:hover {
-            background: rgba(0,0,0,0.18);
+        .ws-sticky-preview .ws-sticky-code-copy:hover {
+            background: rgba(0, 0, 0, 0.18);
             transform: scale(1.05);
         }
 
@@ -1496,69 +1565,12 @@ function injectThemeCSS() {
             margin: 0;
             transform: translateY(-1px);
         }
-        .ws-qr-opt-btn.ws-qr-opt-f {
-            position: relative;
-            width: 26px;
-            height: 26px;
-            justify-self: center;
-            padding: 0;
-            border-radius: 50%;
-            overflow: hidden;
-            color: var(--rd-ink-soft, var(--SmartThemeBodyColor, var(--ws-text)));
-            border: 1px solid color-mix(in srgb, var(--my-color, var(--rd-line, var(--SmartThemeBorderColor, #a8b6c8))) 58%, rgba(255, 255, 255, 0.55));
-            background:
-                radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.28) 28%, transparent 56%),
-                radial-gradient(circle at 72% 78%, rgba(255, 255, 255, 0.44) 0%, transparent 46%),
-                radial-gradient(circle at 50% 45%,
-                    rgb(from var(--my-color, var(--rd-panel, #dce6f2)) r g b / 0.28) 0%,
-                    rgb(from var(--my-color, var(--rd-panel, #dce6f2)) r g b / 0.54) 72%,
-                    rgb(from var(--my-color, var(--rd-panel, #c9d6e6)) r g b / 0.72) 100%);
-            box-shadow:
-                0 2px 4px rgba(0, 0, 0, 0.14),
-                0 0 0 1px rgba(255, 255, 255, 0.28),
-                inset 0 2px 3px rgba(255, 255, 255, 0.8),
-                inset 0 -3px 5px rgba(0, 0, 0, 0.16),
-                inset 0 -1px 2px rgba(255, 255, 255, 0.48);
-        }
-        .ws-qr-opt-btn.ws-qr-opt-f::before {
-            content: "";
-            position: absolute;
-            top: 3px;
-            left: 4.5px;
-            width: 8.5px;
-            height: 4.5px;
-            border-radius: 50%;
-            transform: rotate(-28deg);
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.14) 100%);
-            pointer-events: none;
-            z-index: 2;
-            transition: opacity 0.1s ease;
-        }
-        .ws-qr-opt-btn.ws-qr-opt-f::after {
-            content: "";
-            position: absolute;
-            bottom: 3.5px;
-            right: 4.5px;
-            width: 3px;
-            height: 3px;
-            border-radius: 50%;
-            background: rgba(255, 255, 255, 0.68);
-            pointer-events: none;
-            z-index: 2;
-        }
-        .ws-qr-opt-btn.ws-qr-opt-f i {
-            position: relative;
-            z-index: 1;
-            font-size: 9.5px;
-            margin: 0;
-            text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
-        }
         .ws-qr-opt-btn.ws-qr-opt-g {
             position: relative;
-            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2.5C21.5 2.5 24.5 4.8 26.8 7.5C29.1 10.2 29.8 14.5 29.2 18.8C28.6 23.1 25.5 27.6 20.8 29C16.1 30.4 10.5 29.6 6.8 26.4C3.1 23.2 2.2 17.8 3 12.8C3.8 7.8 7.2 4.2 11.4 3C13 2.6 14.5 2.5 16 2.5Z' fill='%23f5dfbe' stroke='%23cfa677' stroke-width='1.5'/%3E%3Cpath d='M15.8 4.4C20.2 4.4 23.2 6.2 25 8.8C26.5 11 27.2 14.5 26.8 17.8C25.5 10.5 19.8 6.5 11.2 7.2C8.8 7.4 6.8 8.8 5.4 10.8C6.8 6.8 11 4.4 15.8 4.4Z' fill='%23fcf1de'/%3E%3Ccircle cx='9.5' cy='9.2' r='1.7' fill='%23996b45'/%3E%3Ccircle cx='21.8' cy='8.8' r='1.5' fill='%23a67851'/%3E%3Ccircle cx='7.5' cy='18.5' r='1.6' fill='%23a67851'/%3E%3Ccircle cx='24.2' cy='18.2' r='1.8' fill='%23996b45'/%3E%3Ccircle cx='14.2' cy='24.8' r='1.6' fill='%23996b45'/%3E%3Ccircle cx='20.8' cy='24.2' r='1.3' fill='%23b5875f'/%3E%3Ccircle cx='16' cy='6.2' r='1.2' fill='%23b5875f'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 34'%3E%3Cdefs%3E%3ClinearGradient id='cb' x1='0%25' y1='0%25' x2='0%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FBD896'/%3E%3Cstop offset='55%25' stop-color='%23EAB264'/%3E%3Cstop offset='100%25' stop-color='%23D69244'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M18 3C24 2.8 29.2 5.7 31.6 10.6C33.8 15 33.4 20.6 30.2 25.1C27.2 29.3 22.2 31.5 16.9 31.2C11.1 30.9 5.9 27.9 3.8 22.8C1.7 17.8 2.9 11.7 6.8 7.5C9.8 4.4 13.7 3.1 18 3Z' fill='url(%23cb)' stroke='%234E2A14' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M7.2 21.5C9.4 26.8 15.2 29.5 21.2 28.8C24.8 28.4 27.6 26.8 29.4 24.4C26.5 29 20.9 30.8 15.4 30.2C10.8 29.6 7 26.4 5.4 22.1Z' fill='%23B8732F' opacity='0.34'/%3E%3Cpath d='M9.2 10.2C11.2 7.5 14.3 6.2 17.6 5.9' fill='none' stroke='%23FFF0CE' stroke-width='2' stroke-linecap='round' opacity='0.82'/%3E%3Ccircle cx='11.2' cy='11.8' r='2.3' fill='%235C2B11' stroke='%234E2A14' stroke-width='0.9'/%3E%3Ccircle cx='10.5' cy='11.1' r='0.55' fill='%23A87654' opacity='0.8'/%3E%3Ccircle cx='23.5' cy='10.4' r='2.1' fill='%236B3618' stroke='%234E2A14' stroke-width='0.9'/%3E%3Ccircle cx='22.9' cy='9.8' r='0.5' fill='%23B3815E' opacity='0.8'/%3E%3Ccircle cx='9.6' cy='21.5' r='2.0' fill='%236B3618' stroke='%234E2A14' stroke-width='0.9'/%3E%3Ccircle cx='25.8' cy='19.8' r='2.4' fill='%235C2B11' stroke='%234E2A14' stroke-width='0.9'/%3E%3Ccircle cx='25.1' cy='19.1' r='0.55' fill='%23A87654' opacity='0.8'/%3E%3Ccircle cx='16.8' cy='25.2' r='2.2' fill='%235C2B11' stroke='%234E2A14' stroke-width='0.9'/%3E%3Ccircle cx='18.1' cy='15.6' r='1.7' fill='%237A3E1D'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
             border: none;
             box-shadow: none;
-            filter: drop-shadow(0 1.5px 1.5px rgba(95, 62, 28, 0.24));
+            filter: drop-shadow(0 1.5px 1.5px rgba(78, 42, 20, 0.28));
             overflow: visible;
         }
         .ws-qr-opt-btn.ws-qr-opt-g i {
@@ -1566,7 +1578,7 @@ function injectThemeCSS() {
             z-index: 1;
             font-size: 9.5px;
             margin: 0;
-            color: #6f4c2e;
+            color: #4e2a14;
             text-shadow: 0 1px 0 rgba(255, 250, 242, 0.75);
         }
         .ws-qr-opt-btn:hover {
@@ -1594,19 +1606,6 @@ function injectThemeCSS() {
             transform: translateY(1.5px) scale(0.92);
             filter: brightness(0.94);
             box-shadow: none !important;
-        }
-        .ws-qr-opt-btn.ws-qr-opt-f:active,
-        .ws-qr-opt-btn.ws-qr-opt-f.ws-qr-opt-active {
-            transform: translateY(1px) scale(0.9);
-            filter: brightness(0.94);
-            box-shadow:
-                inset 0 2.5px 5px rgba(0, 0, 0, 0.26),
-                inset 0 -1px 2px rgba(255, 255, 255, 0.42),
-                0 0 0 1px rgba(0, 0, 0, 0.08) !important;
-        }
-        .ws-qr-opt-btn.ws-qr-opt-f:active::before,
-        .ws-qr-opt-btn.ws-qr-opt-f.ws-qr-opt-active::before {
-            opacity: 0.42;
         }
 
         html body:is([data-ws-qr-style="a"], [data-ws-qr-style="b"], [data-ws-qr-style="c"]) #form_sheld #send_form #qr--bar .qr--buttons .qr--button,
@@ -1811,119 +1810,6 @@ function injectThemeCSS() {
             min-width: 36px !important;
             padding: 0 10px !important;
         }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button {
-            position: relative !important;
-            display: inline-flex !important;
-            align-items: center !important;
-            justify-content: center !important;
-            box-sizing: border-box !important;
-            width: 28px !important;
-            min-width: 28px !important;
-            height: 28px !important;
-            min-height: 28px !important;
-            padding: 0 !important;
-            border-radius: 999px !important;
-            overflow: hidden !important;
-            backdrop-filter: none !important;
-            -webkit-backdrop-filter: none !important;
-            color: var(--rd-ink-soft, var(--SmartThemeBodyColor, var(--ws-text))) !important;
-            border: 1px solid color-mix(in srgb, var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.4)) 38%, rgba(255, 255, 255, 0.34)) !important;
-            background:
-                radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.16) 28%, transparent 56%),
-                radial-gradient(circle at 72% 78%, rgba(255, 255, 255, 0.24) 0%, transparent 48%),
-                radial-gradient(circle at 46% 42%,
-                    color-mix(in srgb, var(--SmartThemeBlurTintColor, transparent) 24%, rgba(255, 255, 255, 0.14)) 0%,
-                    color-mix(in srgb, var(--SmartThemeBlurTintColor, transparent) 38%, transparent) 66%,
-                    color-mix(in srgb, var(--SmartThemeBodyColor, rgba(0, 0, 0, 0.25)) 14%, transparent) 100%) !important;
-            box-shadow:
-                0 1.5px 4px rgba(0, 0, 0, 0.10),
-                inset 0 2px 3px rgba(255, 255, 255, 0.52),
-                inset 0 -2.5px 4.5px rgba(0, 0, 0, 0.10),
-                inset 0 -1px 2px rgba(255, 255, 255, 0.28) !important;
-            transition: transform 0.08s ease, filter 0.12s ease, box-shadow 0.12s ease !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button::before,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button::before,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button::before {
-            content: "" !important;
-            position: absolute !important;
-            top: 3px !important;
-            left: 5px !important;
-            width: 9.5px !important;
-            height: 4.5px !important;
-            border-radius: 50% !important;
-            transform: rotate(-28deg) !important;
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.16) 100%) !important;
-            pointer-events: none !important;
-            z-index: 2 !important;
-            transition: opacity 0.1s ease !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button::after,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button::after,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button::after {
-            content: "" !important;
-            position: absolute !important;
-            bottom: 4px !important;
-            right: 5px !important;
-            width: 4px !important;
-            height: 4px !important;
-            border-radius: 50% !important;
-            background: rgba(255, 255, 255, 0.72) !important;
-            pointer-events: none !important;
-            z-index: 2 !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button .qr--button-icon,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button .qr--button-icon,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button .qr--button-icon,
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button .qr--button-label,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button .qr--button-label,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button .qr--button-label,
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button .fa-solid,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button .fa-solid,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button .fa-solid {
-            position: relative !important;
-            z-index: 1 !important;
-            font-size: 10px !important;
-            margin: 0 !important;
-            text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button:hover,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button:hover,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button:hover {
-            transform: translateY(-0.5px) scale(1.04) !important;
-            filter: brightness(1.03) !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button:active,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button:active,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button:active {
-            transform: translateY(1px) scale(0.9) !important;
-            filter: brightness(0.94) !important;
-            box-shadow:
-                inset 0 2.5px 5px rgba(0, 0, 0, 0.26),
-                inset 0 -1px 2px rgba(255, 255, 255, 0.42),
-                0 0 0 1px rgba(0, 0, 0, 0.08) !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button:active::before,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button:active::before,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button:active::before {
-            opacity: 0.42 !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button:has(.qr--button-label:not(.qr--hidden)),
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button:has(.qr--button-label:not(.qr--hidden)),
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button:has(.qr--button-label:not(.qr--hidden)) {
-            width: auto !important;
-            min-width: 34px !important;
-            padding: 0 10px !important;
-            border-radius: 999px !important;
-        }
-        html body[data-ws-qr-style="f"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button:has(.qr--button-label:not(.qr--hidden)) .qr--button-icon,
-        html body[data-ws-qr-style="f"] #qr--bar .qr--button:has(.qr--button-label:not(.qr--hidden)) .qr--button-icon,
-        html body[data-ws-qr-style="f"] .qr--buttons .qr--button:has(.qr--button-label:not(.qr--hidden)) .qr--button-icon {
-            margin-right: 4px !important;
-        }
-
         html body[data-ws-qr-style="g"] #form_sheld #send_form #qr--bar .qr--buttons .qr--button,
         html body[data-ws-qr-style="g"] #qr--bar .qr--button,
         html body[data-ws-qr-style="g"] .qr--buttons .qr--button {
@@ -2026,7 +1912,6 @@ function injectThemeCSS() {
     registerDifferenceCommands();
     registerNamingCommands();
     registerRestoreCommand();
-    initGlobalSlashAutoComplete();
 
     initDragTools();
     initEnhancedDelete();

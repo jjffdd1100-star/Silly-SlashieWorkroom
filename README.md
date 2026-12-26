@@ -8,7 +8,7 @@ An all-in-one SillyTavern workroom extension for fast chat editing, search/repla
 > **Language Notice**: **This extension does NOT provide an English UI version.** All modals, panels, settings labels, alerts, `/fempov` & `/quickau` prompts, and `/naming` datasets inside the extension itself are written in **Korean**.
 
 > - Open the built-in command directory anytime with `/slashie` (grouped by category or sorted `A–Z`).
-> - Customize highlight colors, scroll offset %, reasoning-block ignoring, translation-first search/replace, Ctrl+F shortcut interception, multi-delete toolbar buttons, Quick Reply button shapes (7 styles, incl. theme-adaptive Air-cap & illustrated Cookie / M&M Cookie), and sticky note styling via `/edit` (alias `/editmode`).
+> - Customize highlight colors, scroll offset %, reasoning-block ignoring, translation-first search/replace, Ctrl+F shortcut interception, multi-delete toolbar buttons, Quick Reply button shapes (6 styles, incl. illustrated Cookie / M&M Cookie), and sticky note styling via `/edit` (alias `/editmode`).
 
 ---
 
@@ -21,7 +21,7 @@ Or clone directly into `data/default-user/extensions/Silly-SlashieWorkroom`.
 
 ---
 
-## Slash Commands (34 Commands)
+## Slash Commands (33 Commands)
 
 ### 1. Search · Replace · Compare
 
@@ -47,7 +47,7 @@ Or clone directly into `data/default-user/extensions/Silly-SlashieWorkroom`.
 
 | Command | Usage | Description |
 | :--- | :--- | :--- |
-| `/sticky` | `/sticky` | Draggable, 3-edge resizable sticky notepad (shrinkable down to a `32px` toolbar strip) with Markdown/safe inline HTML `</>` preview, interactive checklists, fenced-code copy buttons, and auto-hiding toolbar. |
+| `/sticky` | `/sticky` | Draggable, 3-edge resizable sticky notepad with Markdown/safe inline HTML `</>` preview, interactive checklists, fenced-code copy buttons, and auto-hiding toolbar. |
 | `/stickypad` | `/stickypad` | 2-column structured notepad saved in `user/files/slashie-stickypad.json` with drag-reorder, nested indentation depth, star highlight toggle, collapsible toolbar (bullets, indent/outdent, checklist, codeblock, copy-all, in-note search), Markdown + safe inline HTML `</>` preview, and live character count. |
 | `/hidden` | `/hidden` | Lists hidden (`is_system`) and `/hidealarm`-protected messages with per-chat scroll pin and inline hide/unhide toggles. |
 | `/hidealarm` | `/hidealarm 5` · `/hidealarm 0-5` | Protects specific messages and triggers a persistent warning if they later become hidden. |
@@ -69,7 +69,7 @@ Or clone directly into `data/default-user/extensions/Silly-SlashieWorkroom`.
 | :--- | :--- | :--- |
 | `/fempov` | `/fempov` · `/fempov [desc\|grt\|both] [1\|1-3]` | Converts AnyPOV character descriptions, first greetings, or alternate greetings (`1` or `1-3`) into FemPOV using the active API or a selected Connection Profile **without changing your active Connection Profile**, then opens `/difference` review. |
 | `/quickau` | `/quickau` · `/quickau [desc\|grt\|both] prompt` | Rewrites character description and/or first greeting for any AU setting shift via Connection Profile **without changing your active Connection Profile**, then opens `/difference` review. |
-| `/naming` | `/naming` · `/naming kr` · `/naming en` · `/naming 성준` | Offline random Korean (modern / retro / historical) and English name generator, Korean given-name phonological surname recommender, + bidirectional English name↔nickname dictionary (no AI calls). |
+| `/naming` | `/naming` · `/naming kr` · `/naming en` | Offline random Korean (modern / retro / historical) and English name generator, Korean given-name phonological surname recommender, + bidirectional English name↔nickname dictionary (no AI calls). |
 | `/convert` | `/convert` | 10-tab bidirectional unit converter: Height, Length, Weight, Temp, Speed, Volume, Age (zodiac), D-day, USD (`$`) / GBP (`£`) to KRW with editable exchange rates. |
 | `/clip` | `/clip` · `/clip 2-5` | Strips formatting/reasoning noise and copies cached drag selection, input box text, specified message range, or full chat to clipboard. |
 | `/word` | `/word` · `/word 2` · `/word 2-5` | Counts characters (with/without spaces), words, and tokens for a range, string, or full chat in a sticky closeable toast. |
@@ -80,18 +80,16 @@ Or clone directly into `data/default-user/extensions/Silly-SlashieWorkroom`.
 | Command | Usage | Description |
 | :--- | :--- | :--- |
 | `/slashie` | `/slashie` | Opens the searchable Slashie command catalog (Category / `A–Z`). |
-| `/edit` (`/editmode`) | `/edit` | Opens the Slashie settings drawer (highlight styling, ignore reasoning, translation-first, Ctrl+F toggle, sticky note colors, delete UI toggle, 7 Quick Reply button shapes). |
-| `/deletelocalStorage` | `/deletelocalStorage` | Opens a grouped `localStorage` inspector & cleaner panel (core vs extension keys). |
-| `/deleteSlashielocalStorage` | `/deleteSlashielocalStorage` | Immediately clears Slashie's `localStorage` entries (`ws-edit-settings`, `slashie_undo_history`, `/hidden` pins) without a confirmation popup. |
+| `/edit` (`/editmode`) | `/edit` | Opens the Slashie settings drawer (highlight styling, ignore reasoning, translation-first, Ctrl+F toggle, sticky note colors, delete UI toggle, 6 Quick Reply button shapes). |
+| `/deletelocalStorage` | `/deletelocalStorage` | Opens a grouped `localStorage` inspector & cleaner panel (core, `Slashie` badge with instant reset, and extension keys). |
 
 ---
 
 ## Automatic Background Enhancements
 
-- **Global Slash Autocomplete & Message Range Helper**: Keeps argument autocomplete active without manual `Ctrl+Space` and adds rich message/swipe previews for commands taking indices or ranges.
 - **Quick Reply Submenu Portal & Unified Menu**: Portals `.ctx-sub-menu` overlays cleanly to prevent scroll clipping, lets the whole grouped QR button open its menu, fixes upstream inverted `MenuItem.toggle()`, and prevents empty folder execution.
 - **Character Sheet Edit Guard**: Prevents SillyTavern from unintentionally resetting/regenerating message `#0` when editing character sheet fields other than name/first greeting in fresh chats.
 - **Regex Scroll & Preset Order Guards**: Prevents regex list jumps on toggle/modal actions and preserves disabled regex ordering across preset switches.
 - **Regex Reload Toast Deduplication**: Suppresses duplicate regex-reload toasts triggered by same-API switching or rapid Connection Profile changes.
 - **Chat Image Sharpness Fix**: Restores clean scaling (`image-rendering: auto`, `object-fit: contain`) for `.mes_img` attachments in chat.
-- **iPadOS Safari Clipboard Fallback**: Falls back to `<textarea>` + `execCommand('copy')` on Safari when text starts with a `scheme:`-like prefix (e.g. `Name: ...`) to prevent WebKit URL percent-encoding on copy.
+- **iOS/iPadOS Safari Clipboard Fallback**: Falls back to `<textarea>` + `execCommand('copy')` on Safari when text starts with a `scheme:`-like prefix (e.g. `Name: ...`) to prevent WebKit URL percent-encoding on copy.

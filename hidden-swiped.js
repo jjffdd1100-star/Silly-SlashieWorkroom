@@ -9,7 +9,7 @@ import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/Sla
 import { parseRange, stripText, stripLeadingTagBlock } from './utils.js';
 import { getChat, loadAndScrollTo } from './state.js';
 import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
-import { createMessageEnumProvider } from './slash-autocomplete.js';
+import { commonEnumProviders } from '/scripts/slash-commands/SlashCommandCommonEnumsProvider.js';
 
 // ─── /hidden 스크롤 고정(핀) 저장 (채팅별 localStorage) ───────────────────────
 function getHiddenPinKey() {
@@ -244,12 +244,12 @@ export function registerHiddenSwipedCommands() {
 
     // ─── /hidealarm ──────────────────────────────────────────────────────
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'hidealarm', helpString: 'Notify when message is hidden. Usage: /hidealarm 5 or /hidealarm 0-5',
+        name: 'hidealarm', helpString: 'Notify when message is hidden.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'Message index or range, e.g. 5 or 0-5',
             typeList: [ARGUMENT_TYPE.STRING],
             isRequired: true,
-            enumProvider: createMessageEnumProvider({ allowRange: true }),
+            enumProvider: commonEnumProviders.messages(),
         })],
         callback: (_a, value) => {
             const idxs = parseRange(String(value ?? '').trim());

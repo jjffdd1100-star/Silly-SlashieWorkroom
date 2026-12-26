@@ -5,11 +5,10 @@
 import { SlashCommandParser } from '/scripts/slash-commands/SlashCommandParser.js';
 import { SlashCommand } from '/scripts/slash-commands/SlashCommand.js';
 import { ARGUMENT_TYPE, SlashCommandArgument } from '/scripts/slash-commands/SlashCommandArgument.js';
-import { enumTypes } from '/scripts/slash-commands/SlashCommandEnumValue.js';
+import { SlashCommandEnumValue, enumTypes } from '/scripts/slash-commands/SlashCommandEnumValue.js';
 
 import { createPanel, getPanelBody, closePanel } from './panel-ui.js';
 import { copyText } from './state.js';
-import { makeEnumVal } from './slash-autocomplete.js';
 
 // ─── FontAwesome 유니코드 매핑 ───────────────────────────────────────────────
 // 브라우저에 로드된 FontAwesome 스타일시트에서 실시간으로 아이콘 이름과 유니코드를 추출.
@@ -529,22 +528,22 @@ function getFontAActiveQuery() {
 
 export function registerFontCommands() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'fonta', helpString: 'Search FontAwesome icon name or unicode. Usage: /fonta heart or /fonta f004',
+        name: 'fonta', helpString: 'Search FontAwesome icon name or unicode.',
         unnamedArgumentList: [SlashCommandArgument.fromProps({
             description: 'FontAwesome icon name or hex code',
             typeList: [ARGUMENT_TYPE.STRING],
-            isRequired: false,
+            isRequired: true,
             enumProvider: () => {
                 const query = getFontAActiveQuery();
                 if (!query) {
                     return Object.entries(FALLBACK_FA_MAP).map(
-                        ([name, hex]) => makeEnumVal(name, `Unicode \\${hex}`, enumTypes.enum, '★')
+                        ([name, hex]) => new SlashCommandEnumValue(name, `Unicode \\${hex}`, enumTypes.enum, '★')
                     );
                 }
                 const out = [];
                 for (const [name, hex] of getFontAwesomeMap().entries()) {
                     if (name.includes(query) || hex.includes(query)) {
-                        out.push(makeEnumVal(name, `Unicode \\${hex}`, enumTypes.enum, '★'));
+                        out.push(new SlashCommandEnumValue(name, `Unicode \\${hex}`, enumTypes.enum, '★'));
                         if (out.length >= 150) break;
                     }
                 }
@@ -577,14 +576,14 @@ export function registerFontCommands() {
     ];
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'fontb', helpString: 'Open special font converter panel or convert text. Usage: /fontb [style] [text]',
+        name: 'fontb', helpString: 'Open special font converter panel or convert text.',
         splitUnnamedArgument: true,
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
                 description: 'Font style (optional, defaults to bold)',
                 typeList: [ARGUMENT_TYPE.STRING],
-                isRequired: false,
-                enumList: knownStyles.map(styleKey => makeEnumVal(styleKey, convertSpecialFont('Abc', styleKey))),
+                isRequired: true,
+                enumList: knownStyles.map(styleKey => new SlashCommandEnumValue(styleKey, convertSpecialFont('Abc', styleKey), enumTypes.enum, '◊')),
             }),
             SlashCommandArgument.fromProps({
                 description: 'Text to convert',

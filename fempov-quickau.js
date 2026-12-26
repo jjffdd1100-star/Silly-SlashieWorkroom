@@ -368,7 +368,7 @@ function parseFemPovArgs(rawValue) {
 function registerFempovCommand() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'fempov',
-        helpString: 'Convert character description and/or greeting(s) to FemPOV. Usage: /fempov [desc|grt|both] [1|1-3]',
+        helpString: 'Convert character description and/or greeting(s) to FemPOV.',
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
                 description: 'Target: both (default), desc, or grt',
@@ -669,7 +669,7 @@ function openQuickAuReview(reviewItems, initialInstruction, ctx, profileChoice) 
 function registerQuickAuCommand() {
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'quickau',
-        helpString: 'Rewrite character description or greeting for an AU. Usage: /quickau [desc|grt|both] [prompt]',
+        helpString: 'Rewrite character description or greeting for an AU.',
         unnamedArgumentList: [
             SlashCommandArgument.fromProps({
                 description: 'Target: desc (default), grt, or both',
